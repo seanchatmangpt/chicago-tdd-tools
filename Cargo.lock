@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "chicago-tdd-tools-proc-macros"
-version = "26.10.12"
+version = "26.11.17"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -834,14 +834,14 @@ dependencies = [
 
 [[package]]
 name = "ctt-splice-digest"
-version = "26.10.12"
+version = "26.11.17"
 dependencies = [
  "blake3",
 ]
 
 [[package]]
 name = "ctt-wasm-guest"
-version = "26.10.12"
+version = "26.11.17"
 dependencies = [
  "chicago-tdd-tools",
 ]
@@ -2130,7 +2130,7 @@ checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
 
 [[package]]
 name = "merger-guests"
-version = "26.10.12"
+version = "26.11.17"
 dependencies = [
  "chicago-tdd-tools",
 ]
