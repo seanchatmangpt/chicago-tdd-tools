@@ -14,7 +14,7 @@
 //! |------|------|
 //! | *(default)* | Diagnostics only: CTDD-DEV-001 errors on open/change/save |
 //! | `extended` | + `textDocument/hover` (law text + fix guidance over flagged range) |
-//! |             | + `textDocument/codeAction` (quickfix: move to [dev-dependencies]) |
+//! |             | + `textDocument/codeAction` (quickfix: remove the declaration; re-add under [dev-dependencies]) |
 //! |             | + structured `data` field: `conformance_vector`, `receipt_obligation` |
 
 mod check;
@@ -24,7 +24,7 @@ use check::find_violations;
 #[cfg(feature = "extended")]
 use lsp_max::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse, Hover,
-    HoverContents, HoverParams, MarkedString, WorkspaceEdit,
+    HoverContents, HoverParams, MarkedString, TextEdit, WorkspaceEdit,
 };
 use lsp_max::{
     jsonrpc::Result,
@@ -130,8 +130,11 @@ impl LanguageServer for Backend {
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
         let uri = params.text_document.uri;
         if is_cargo_toml(&uri) {
-            let text = params.text.unwrap_or_default(); // Option<String> from LSP — default to empty on None
-            self.recheck(uri, text).await;
+            // Text is only present when the client opts in; when absent, the diagnostics from
+            // the last open/change stay in force rather than being cleared by an empty recheck.
+            if let Some(text) = params.text {
+                self.recheck(uri, text).await;
+            }
         }
     }
 
@@ -185,11 +188,25 @@ impl LanguageServer for Backend {
                         ranges_overlap(vr, req_range)
                     })
                     .map(|v| {
+                        let edits: Vec<TextEdit> = v
+                            .remove_lines
+                            .iter()
+                            .map(|&(s, e)| TextEdit {
+                                range: Range {
+                                    start: Position { line: s, character: 0 },
+                                    end: Position { line: e, character: 0 },
+                                },
+                                new_text: String::new(),
+                            })
+                            .collect();
                         CodeActionOrCommand::CodeAction(CodeAction {
-                            title: "Move `chicago-tdd-tools` to [dev-dependencies]".to_string(),
+                            title: "Remove `chicago-tdd-tools` from [dependencies]".to_string(),
                             kind: Some(CodeActionKind::QUICKFIX),
                             diagnostics: Some(vec![to_diagnostic(v)]),
-                            edit: Some(WorkspaceEdit::default()),
+                            edit: Some(WorkspaceEdit {
+                                changes: Some(HashMap::from([(uri.clone(), edits)])),
+                                ..WorkspaceEdit::default()
+                            }),
                             is_preferred: Some(true),
                             ..Default::default()
                         })
@@ -208,7 +225,12 @@ impl LanguageServer for Backend {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn is_cargo_toml(uri: &Url) -> bool {
-    uri.path().as_str().ends_with("Cargo.toml")
+    path_is_cargo_toml(uri.path().as_str())
+}
+
+/// True when the final path segment is exactly `Cargo.toml`.
+fn path_is_cargo_toml(path: &str) -> bool {
+    path.rsplit('/').next() == Some("Cargo.toml")
 }
 
 #[cfg(feature = "extended")]
@@ -227,4 +249,22 @@ async fn main() {
         .serve(service)
         .await
         .expect("LSP server exited with a fatal I/O error");
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::path_is_cargo_toml;
+
+    #[test]
+    fn exact_final_segment_matches() {
+        assert!(path_is_cargo_toml("/a/b/Cargo.toml"));
+        assert!(path_is_cargo_toml("Cargo.toml"));
+    }
+
+    #[test]
+    fn suffix_lookalikes_rejected() {
+        assert!(!path_is_cargo_toml("/a/NotCargo.toml"));
+        assert!(!path_is_cargo_toml("/a/Cargo.toml/other"));
+        assert!(!path_is_cargo_toml("/a/Cargo.toml.bak"));
+    }
 }
