@@ -1,3 +1,12 @@
+{#-
+  NOT-YET-WIRED: no ggen.toml rule references this template.
+  Required SPARQL aliases (one row per operator):
+    ?name ?pattern_id ?hook_id ?max_latency_ns
+  with ORDER BY ?pattern_id.
+  ?max_latency_ns is ce:maxLatencyNs verbatim (NANOSECONDS; 0 = unbounded).
+  Rows are consumed here as `results`; per Rule B the frontmatter sparql: key
+  must be named so that the loop variable matches when wired.
+-#}
 //! Generative Operator Registry
 //! Generated via ggen sync from ontology/chatman-equation.ttl
 
@@ -7,7 +16,7 @@ pub struct Operator {
     pub name: &'static str,
     pub pattern_id: &'static str,
     pub hook_id: &'static str,
-    pub slo_ms: u64,
+    pub max_latency_ns: u64,
 }
 
 pub fn load_operators() -> Vec<Operator> {
@@ -17,7 +26,7 @@ pub fn load_operators() -> Vec<Operator> {
         name: "{{ row.name }}",
         pattern_id: "{{ row.pattern_id }}",
         hook_id: "{{ row.hook_id }}",
-        slo_ms: {{ row.max_latency }},
+        max_latency_ns: {{ row.max_latency_ns }},
     });
     {% endfor %}
     ops

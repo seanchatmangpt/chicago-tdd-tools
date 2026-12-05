@@ -34,10 +34,14 @@
   rdfs:label "Chatman Equation Ontology" ;
   rdfs:comment "Single source of truth for chicago-tdd-tools specification" ;
   ce:version "1.0.0" ;
-  ce:lastUpdated "2025-11-16"^^xsd:date ;
+  ce:lastUpdated "2026-11-29"^^xsd:date ;
   ce:phase "Phase2" ;
+  # NOTE: operatorCount is the counted number of op:YAWL_* individuals modelled in this
+  # file (14). src/operator_registry.rs holds more operators than are modelled here.
+  # theoremCount was not re-derived in this pass; the prior value (17) is retained
+  # and is UNVERIFIED against the theorem individuals in this file.
   ce:theoremCount 17 ;
-  ce:operatorCount 43 ;
+  ce:operatorCount 14 ;
   ce:guardCount 5 .
 
 # ============================================================================
