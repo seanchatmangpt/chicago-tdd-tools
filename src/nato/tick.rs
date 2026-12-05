@@ -572,7 +572,8 @@ pub(crate) fn n12_run_court_probe() -> N12ProbeRun {
             Ok(t) => panic!("frozen clock sample {t:?} must never be admitted"),
         }
     }
-    assert_eq!(gate.frontier().unwrap().as_nanos(), later);
+    // Invariant: the frontier was seeded `Some(later)` above and refusals never clear it.
+    assert_eq!(gate.frontier().map(HwTick::as_nanos), Some(later));
 
     // Positive half: a healthy real source crosses thousands of ticks
     // without ever tripping the liveness bound.
@@ -698,7 +699,11 @@ pub(crate) fn n12_positive_control() -> bool {
     assert!(b < a, "anchors must be ordered (b earlier, a later)");
 
     let mut gate = MonotonicGate::new(BackstepClock::between(a, b));
-    let first = gate.tick().expect("first sample seeds the frontier");
+    // Fail closed: a gate that refuses its seeding sample makes the control
+    // report `false` (vacuous), never panic.
+    let Ok(first) = gate.tick() else {
+        return false;
+    };
     assert_eq!(first.as_nanos(), a, "the clock starts at the later anchor");
     let mut caught = 0usize;
     let mut frozen = 0usize;
@@ -789,8 +794,7 @@ fn court4_honest_host_note_no_counter_register() {
     assert!(src.contains("OUT OF SCOPE"), "donor court 2a/2b disclosure drifted");
     // The scoping record itself validates and names the bound.
     let sr = scoping_record();
-    sr.validate()
-        .expect("partial scoping record must name delivered evidence and bound");
+    assert!(sr.validate().is_ok(), "partial scoping record must name delivered evidence and bound");
     assert!(!sr.is_full_spec_scale, "port must disclose as partial, not full scale");
     assert!(sr.bound.contains("RDTSC"), "bound must name the counter-register limitation");
 }
@@ -825,7 +829,7 @@ fn n12_clock_resolution_calibration() {
 /// `CTT_EMIT_RECEIPTS=1`): runs the fast tier for real — court 1 (jitter
 /// injection over a real forward chain), court 2 (frozen-clock bounded
 /// liveness), and the court-4 positive control (BackstepClock caught) — then
-/// mints and persists `docs/receipts/N12.json` from that run. Deterministic:
+/// mints and persists `docs/receipts/N12.toml` from that run. Deterministic:
 /// the receipt carries only counts pinned by the courts' own assertions, no
 /// wall-clock values; `timestamp_ms` is the fixed 0 slot. Replaces the
 /// synthetic `control-subject` placeholder. Donor court 2b (byte-tick wrap)
@@ -849,14 +853,7 @@ mod receipt_emission {
         h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
     }
 
-    /// Mint and persist `docs/receipts/N12.json` from a real fast-tier run.
-    /// Hermetic by default; opt in with `CTT_EMIT_RECEIPTS=1`.
-    #[test]
-    fn emit_receipt_when_opted_in() {
-        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
-            return;
-        }
-
+    fn mint() -> CourtReceipt {
         // Positive control FIRST: the injected non-monotonic BackstepClock
         // MUST be caught (court 4 asserts the gate refuses every sample and
         // the unprotected mutant admits all of them). It panics otherwise —
@@ -887,26 +884,67 @@ mod receipt_emission {
             ],
             scoping: crate::nato::tick::scoping_record(),
         };
-        let receipt = CourtReceipt::record(
+        CourtReceipt::record(
             CourtId::N12,
             Pillar::Resilience,
             "N12",
             &subject_sha(),
             outcome,
             control,
-        );
+        )
+    }
 
-        let json = receipt.to_json().expect("serialize N12 receipt");
-        let back = CourtReceipt::from_json(&json).expect("receipt must parse back");
+    fn emit_to_dir(receipt: &CourtReceipt, dir: &std::path::Path) {
+        let toml = crate::nato::receipts::receipt_to_toml_string(receipt)
+            .unwrap_or_else(|e| panic!("serialize N12 receipt: {e}"));
+        let back = crate::nato::receipts::receipt_from_toml(&toml)
+            .unwrap_or_else(|e| panic!("receipt must parse back: {e}"));
         assert_eq!(back.verdict, Verdict::Pass);
         assert!(back.positive_control.passed());
         assert_ne!(back.subject_sha, "control-subject");
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
-        let path = dir.join("N12.json");
-        if let Err(e) = std::fs::write(&path, json) {
-            println!("skipping N12 receipt emission: cannot write {}: {e}", path.display());
+        match crate::nato::receipts::persist(dir, std::slice::from_ref(receipt)) {
+            Ok(written) => {
+                assert_eq!(written.len(), 1);
+                assert!(
+                    written[0].ends_with("N12.toml"),
+                    "N12 emitter must write N12.toml, got {}",
+                    written[0].display()
+                );
+            }
+            Err(crate::nato::receipts::PersistError::Io { path, message }) => {
+                println!(
+                    "skipping N12 receipt emission: cannot write {}: {message}",
+                    path.display()
+                );
+            }
+            Err(e) => panic!("persist N12 receipt failed: {e}"),
         }
+    }
+
+    /// Mint and persist `docs/receipts/N12.toml` from a real fast-tier run.
+    /// Hermetic by default; opt in with `CTT_EMIT_RECEIPTS=1`.
+    #[test]
+    fn emit_receipt_when_opted_in() {
+        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
+            return;
+        }
+        let receipt = mint();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
+        emit_to_dir(&receipt, &dir);
+    }
+
+    #[test]
+    fn emit_persists_n12_toml_in_tempdir() {
+        let tmp = tempfile::tempdir()
+            .unwrap_or_else(|e| panic!("tempdir for N12 emission test failed: {e}"));
+        let receipt = mint();
+        emit_to_dir(&receipt, tmp.path());
+        assert!(tmp.path().join("N12.toml").is_file());
+        assert!(!tmp.path().join("N12.json").exists());
+        let loaded = crate::nato::receipts::load_dir(tmp.path())
+            .unwrap_or_else(|e| panic!("N12 receipt must reload via load_dir: {e}"));
+        assert_eq!(loaded, vec![receipt]);
     }
 }
 
@@ -924,7 +962,7 @@ impl ClockGlitchCourt {
     pub const ID: CourtId = CourtId::N12;
     /// Capability pillar. Must match the emitter's mint
     /// (`emit_receipt`, this file) and the on-disk
-    /// `docs/receipts/N12.json` — adapters align to emitter
+    /// `docs/receipts/N12.toml` — adapters align to emitter
     /// receipts, never to a plan table.
     pub const PILLAR: Pillar = Pillar::Resilience;
 }

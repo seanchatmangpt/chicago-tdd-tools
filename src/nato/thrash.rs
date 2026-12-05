@@ -168,6 +168,10 @@ pub enum ThrashCourtError {
     },
     /// The court's result channel closed without a result.
     CourtLost,
+    /// The scale knobs cannot drive the pipeline (zero transitions, or a
+    /// transition count not divisible by the producer count, which would
+    /// make the drain target unreachable or divide by zero).
+    InvalidConfig,
 }
 
 // ---------------------------------------------------------------------------
@@ -225,12 +229,12 @@ impl ThrashConfig {
     /// donor's; only the transition budget and thread counts shrink.
     fn small() -> Self {
         let l2 = crate::nato::cache::l2_cache_size_bytes();
-        let l2_words = (l2 as usize / 8).max(1);
+        let l2_words = (usize::try_from(l2).unwrap_or(usize::MAX) / 8).max(1);
         Self {
             transitions: TRANSITIONS_SMALL,
             evictors: EVICTORS_SMALL,
             spinners: SPINNERS_SMALL,
-            evict_buf_words: l2_words * 2,
+            evict_buf_words: l2_words.saturating_mul(2),
             deadlock_bound: DEADLOCK_BOUND_SMALL,
         }
     }
@@ -249,6 +253,9 @@ fn lcg(x: u64) -> u64 {
 /// stop-flag check so the post-timeout join is bounded).
 fn storm_thread(buf: &mut [u64], seed: u64, stop: &AtomicBool) {
     let n = buf.len();
+    if n == 0 {
+        return;
+    }
     let mut x = seed;
     loop {
         for _ in 0..(n / 64).max(1) {
@@ -265,8 +272,9 @@ fn storm_thread(buf: &mut [u64], seed: u64, stop: &AtomicBool) {
 /// One adjacent-cacheline atomic spinner: `fetch_add` on its own line plus a
 /// read-modify-write on the ADJACENT line, forcing MESI ownership to bounce.
 fn spinner_thread(lines: &AdjacentLines, s: usize, stop: &AtomicBool) {
-    let line = &lines.0[s];
-    let neighbor = &lines.0[(s + 1) % lines.0.len()];
+    let len = lines.0.len();
+    let line = &lines.0[s % len];
+    let neighbor = &lines.0[(s % len + 1) % len];
     let mut local = 0u64;
     while !stop.load(Ordering::Relaxed) {
         local = line.fetch_add(1, Ordering::Relaxed);
@@ -285,6 +293,9 @@ fn spinner_thread(lines: &AdjacentLines, s: usize, stop: &AtomicBool) {
 /// a reserved sentinel). Conservation leg: sorted disjoint-range law over
 /// all committed words, then the FNV-1a order-sensitive checksum.
 fn run_court(cfg: ThrashConfig) -> Result<RunSummary, ThrashCourtError> {
+    if cfg.transitions == 0 || cfg.transitions % PRODUCERS != 0 {
+        return Err(ThrashCourtError::InvalidConfig);
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let per_producer = cfg.transitions / PRODUCERS;
 
@@ -421,7 +432,7 @@ fn run_court(cfg: ThrashConfig) -> Result<RunSummary, ThrashCourtError> {
                         typed_refusals.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                let dt = t0.elapsed().as_nanos() as u64;
+                let dt = u64::try_from(t0.elapsed().as_nanos()).unwrap_or(u64::MAX);
                 max_ns = max_ns.max(dt);
                 sum_ns += dt as u128;
             }
@@ -435,7 +446,12 @@ fn run_court(cfg: ThrashConfig) -> Result<RunSummary, ThrashCourtError> {
     let mut total_ns = 0u128;
     let mut committed_total = 0u64;
     for pr in producers {
-        let (mx, sum, committed) = pr.join().expect("producer thread");
+        // A panicked producer fails CLOSED as a typed loss; stop the storm
+        // first so adversaries/consumers do not outlive the refused run.
+        let Ok((mx, sum, committed)) = pr.join() else {
+            stop.store(true, Ordering::Release);
+            return Err(ThrashCourtError::CourtLost);
+        };
         max_latency_ns = max_latency_ns.max(mx);
         total_ns += sum;
         committed_total += committed;
@@ -451,24 +467,29 @@ fn run_court(cfg: ThrashConfig) -> Result<RunSummary, ThrashCourtError> {
     // now covers the whole commit+drain phase.
     let mut conservation: Vec<u64> = Vec::with_capacity(cfg.transitions as usize);
     for c in consumers {
-        conservation.extend(c.join().expect("consumer thread"));
+        let Ok(drained) = c.join() else {
+            stop.store(true, Ordering::Release);
+            return Err(ThrashCourtError::CourtLost);
+        };
+        conservation.extend(drained);
     }
     // Stop the storm only after the pipeline (producers + consumers) is done.
     stop.store(true, Ordering::Release);
     for a in adversaries {
-        a.join().expect("adversary thread");
+        if a.join().is_err() {
+            return Err(ThrashCourtError::CourtLost);
+        }
     }
 
     // The watchdog governs: if the pipeline wedged anywhere above, the
     // recv_timeout has already expired, the stop flag is set, and the partial
     // run is refused typed — no conservation asserts on partial data.
     if drained_count.load(Ordering::Acquire) != cfg.transitions {
-        let err = watchdog.join().expect("watchdog thread");
-        return match err {
-            Err(e) => Err(e),
-            // Impossible: the watchdog can only be Ok after receiving a
-            // summary, and the summary is only sent below.
-            Ok(_) => Err(ThrashCourtError::CourtLost),
+        return match watchdog.join() {
+            Ok(Err(e)) => Err(e),
+            // Watchdog Ok is impossible here (the summary is only sent
+            // below); a panicked watchdog is likewise a lost court.
+            Ok(Ok(_)) | Err(_) => Err(ThrashCourtError::CourtLost),
         };
     }
 
@@ -514,7 +535,7 @@ fn run_court(cfg: ThrashConfig) -> Result<RunSummary, ThrashCourtError> {
     // Only reachable as Err if the bound expired between the drained-count
     // check and the send (a >bound assertion gap): still a typed liveness
     // refusal, never a hang.
-    watchdog.join().expect("watchdog thread")
+    watchdog.join().unwrap_or(Err(ThrashCourtError::CourtLost))
 }
 
 // ---------------------------------------------------------------------------
@@ -540,9 +561,16 @@ fn run_wedged_shim(bound: Duration) -> Result<u64, ThrashCourtError> {
     let stop = Arc::new(AtomicBool::new(false));
     // Structural wedge: leak all 8 slots (dropped SlotIds, no abandon).
     for _ in 0..8 {
-        let _leaked = ring.claim().expect("slot within capacity");
+        if ring.claim().is_none() {
+            // Capacity precondition violated: typed loss, not a panic.
+            return Err(ThrashCourtError::CourtLost);
+        }
     }
-    assert_eq!(ring.claim(), None, "shim wedge precondition: ring full");
+    if ring.claim().is_some() {
+        // Wedge precondition violated (ring not full): typed loss, not a panic.
+        stop.store(true, Ordering::Relaxed);
+        return Err(ThrashCourtError::CourtLost);
+    }
 
     let producer = {
         let ring = Arc::clone(&ring);
@@ -555,8 +583,11 @@ fn run_wedged_shim(bound: Duration) -> Result<u64, ThrashCourtError> {
                 }
                 if let Some(s) = ring.claim() {
                     // Unreachable while wedged; a commit here would be SDC.
-                    let _ = ring.commit(s, 0xDEAD_BEEF);
-                    committed += 1;
+                    // Count only commits the ring actually accepted; a rejected
+                    // commit is not an SDC event and must not inflate the tally.
+                    if ring.commit(s, 0xDEAD_BEEF).is_ok() {
+                        committed += 1;
+                    }
                 }
                 std::hint::spin_loop();
             }
@@ -564,15 +595,21 @@ fn run_wedged_shim(bound: Duration) -> Result<u64, ThrashCourtError> {
     };
 
     // The watchdog (not the shim) provides the only bound.
-    match watchdog.join().expect("watchdog thread") {
-        Ok(_) => unreachable!("wedged shim reported a result"),
-        Err(e) => {
-            stop.store(true, Ordering::Relaxed);
-            let committed = producer.join().expect("shim producer thread");
-            assert_eq!(committed, 0, "wedged shim committed a word (SDC under wedge)");
-            Err(e)
+    // A reported result or a panicked watchdog is a lost court, never Ok.
+    let verdict = match watchdog.join() {
+        Ok(Err(e)) => e,
+        Ok(Ok(_)) | Err(_) => ThrashCourtError::CourtLost,
+    };
+    stop.store(true, Ordering::Relaxed);
+    // A committed word under wedge is SDC: fail closed as CourtLost so the
+    // positive control reads false instead of panicking.
+    producer.join().map_or(Err(ThrashCourtError::CourtLost), |committed| {
+        if committed == 0 {
+            Err(verdict)
+        } else {
+            Err(ThrashCourtError::CourtLost)
         }
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -587,35 +624,38 @@ fn run_wedged_shim(bound: Duration) -> Result<u64, ThrashCourtError> {
 /// (tier-3) and the watchdog bound was raised to 120 s so a correct-but-
 /// slow-under-compile-load pipeline is never misclassified as a deadlock.
 #[test]
-fn n14_thrash_zero_deadlock_zero_loss_small() {
-    let _ = run_court(ThrashConfig::small()).expect("small court run: pipeline completes");
+fn n14_thrash_zero_deadlock_zero_loss_small() -> Result<(), ThrashCourtError> {
+    // Pipeline must complete: any typed court error fails the test.
+    run_court(ThrashConfig::small())?;
+    Ok(())
 }
 
 /// Tier-1: 3 independent small runs; the drained multiset is bit-identical
 /// across runs (conservation determinism).
 #[test]
-fn n14_three_runs_conservation_determinism_small() {
+fn n14_three_runs_conservation_determinism_small() -> Result<(), ThrashCourtError> {
     let mut checksums = [0u64; 3];
-    for (i, c) in checksums.iter_mut().enumerate() {
-        let s = run_court(ThrashConfig::small()).expect("small court run within bound");
-        *c = s.conservation_checksum;
+    for c in &mut checksums {
+        *c = run_court(ThrashConfig::small())?.conservation_checksum;
     }
     assert_eq!(checksums[0], checksums[1], "run 2 conservation checksum diverged from run 1");
     assert_eq!(checksums[1], checksums[2], "run 3 conservation checksum diverged from run 2");
+    Ok(())
 }
 
 /// Tier-3 (donor-verbatim scale): 1M transitions, 16 adversarial threads,
 /// 600 s bound. Same legs as the small variant at donor constants.
 #[test]
 #[ignore = "nato-tier3"]
-fn n14_cast32a_thrash_full() {
-    let summary = run_court(ThrashConfig::FULL).expect("full court run within bound");
+fn n14_cast32a_thrash_full() -> Result<(), ThrashCourtError> {
+    let summary = run_court(ThrashConfig::FULL)?;
     assert!(
         summary.max_latency_ns <= MAX_TRANSITION_NS_CEILING,
         "LATENCY STALL: max transition latency {} ns >= {} ns ceiling",
         summary.max_latency_ns,
         MAX_TRANSITION_NS_CEILING
     );
+    Ok(())
 }
 
 /// POSITIVE CONTROL: the watchdog-less wedged shim (all slots leaked,
@@ -648,7 +688,7 @@ fn n14_positive_control_wedged_shim_deadlock_detected() {
 /// `CTT_EMIT_RECEIPTS=1`): runs the tier-1 small court for real (50k
 /// transitions, 4+4 adversaries, MPMC 4x4 — completion + typed-refusal +
 /// conservation legs all asserted inside `run_court`), plus the wedged-shim
-/// positive control, then mints and persists `docs/receipts/N14.json` from
+/// positive control, then mints and persists `docs/receipts/N14.toml` from
 /// that run. Deterministic: the only per-run values in the receipt are the
 /// conservation checksum over the SORTED drained stream (interleaving-
 /// independent by the disjoint-range law) and fixed counts; no wall-clock
@@ -674,19 +714,15 @@ mod receipt_emission {
         h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
     }
 
-    /// Mint and persist `docs/receipts/N14.json` from a real tier-1 run.
-    /// Hermetic by default; opt in with `CTT_EMIT_RECEIPTS=1`.
-    #[test]
-    fn emit_receipt_when_opted_in() {
-        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
-            return;
-        }
-
+    fn mint() -> CourtReceipt {
         // Positive control FIRST: the watchdog-less wedged shim (all slots
         // leaked, producer structurally stuck) MUST deadlock-detect — it
         // panics otherwise. A surviving control must never mint a Pass.
         let wedge_bound = Duration::from_millis(250);
-        let err = run_wedged_shim(wedge_bound).expect_err("wedged shim must deadlock-detect");
+        let err = match run_wedged_shim(wedge_bound) {
+            Ok(v) => panic!("wedged shim must deadlock-detect, got Ok({v})"),
+            Err(e) => e,
+        };
         assert_eq!(err, ThrashCourtError::DeadlockBound { bound: wedge_bound });
         let control = ControlResult::MutantCaught {
             mutant_id: "wedged-shim".to_string(),
@@ -695,7 +731,8 @@ mod receipt_emission {
 
         // Real tier-1 court run (completion + typed-refusal + conservation
         // legs asserted inside run_court; panics on any violation).
-        let summary = run_court(ThrashConfig::small()).expect("tier-1 court run within bound");
+        let summary = run_court(ThrashConfig::small())
+            .unwrap_or_else(|e| panic!("tier-1 court run within bound: {e:?}"));
         assert!(
             summary.max_latency_ns < MAX_TRANSITION_NS_CEILING,
             "LATENCY STALL: max transition latency {} ns",
@@ -722,26 +759,67 @@ mod receipt_emission {
                  not the subject)",
             ),
         };
-        let receipt = CourtReceipt::record(
+        CourtReceipt::record(
             CourtId::N14,
             Pillar::Resilience,
             "N14",
             &subject_sha(),
             outcome,
             control,
-        );
+        )
+    }
 
-        let json = receipt.to_json().expect("serialize N14 receipt");
-        let back = CourtReceipt::from_json(&json).expect("receipt must parse back");
+    fn emit_to_dir(receipt: &CourtReceipt, dir: &std::path::Path) {
+        let toml = crate::nato::receipts::receipt_to_toml_string(receipt)
+            .unwrap_or_else(|e| panic!("serialize N14 receipt: {e}"));
+        let back = crate::nato::receipts::receipt_from_toml(&toml)
+            .unwrap_or_else(|e| panic!("receipt must parse back: {e}"));
         assert_eq!(back.verdict, Verdict::Pass);
         assert!(back.positive_control.passed());
         assert_ne!(back.subject_sha, "control-subject");
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
-        let path = dir.join("N14.json");
-        if let Err(e) = std::fs::write(&path, json) {
-            println!("skipping N14 receipt emission: cannot write {}: {e}", path.display());
+        match crate::nato::receipts::persist(dir, std::slice::from_ref(receipt)) {
+            Ok(written) => {
+                assert_eq!(written.len(), 1);
+                assert!(
+                    written[0].ends_with("N14.toml"),
+                    "N14 emitter must write N14.toml, got {}",
+                    written[0].display()
+                );
+            }
+            Err(crate::nato::receipts::PersistError::Io { path, message }) => {
+                println!(
+                    "skipping N14 receipt emission: cannot write {}: {message}",
+                    path.display()
+                );
+            }
+            Err(e) => panic!("persist N14 receipt failed: {e}"),
         }
+    }
+
+    /// Mint and persist `docs/receipts/N14.toml` from a real tier-1 run.
+    /// Hermetic by default; opt in with `CTT_EMIT_RECEIPTS=1`.
+    #[test]
+    fn emit_receipt_when_opted_in() {
+        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
+            return;
+        }
+        let receipt = mint();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
+        emit_to_dir(&receipt, &dir);
+    }
+
+    #[test]
+    fn emit_persists_n14_toml_in_tempdir() {
+        let tmp = tempfile::tempdir()
+            .unwrap_or_else(|e| panic!("tempdir for N14 emission test failed: {e}"));
+        let receipt = mint();
+        emit_to_dir(&receipt, tmp.path());
+        assert!(tmp.path().join("N14.toml").is_file());
+        assert!(!tmp.path().join("N14.json").exists());
+        let loaded = crate::nato::receipts::load_dir(tmp.path())
+            .unwrap_or_else(|e| panic!("N14 receipt must reload via load_dir: {e}"));
+        assert_eq!(loaded, vec![receipt]);
     }
 }
 
@@ -759,7 +837,7 @@ impl Cast32ThrashCourt {
     pub const ID: CourtId = CourtId::N14;
     /// Capability pillar.
     /// Pillar-alignment law: emitter (`CourtReceipt::record`) and
-    /// docs/receipts/N14.json both mint Resilience; the plan table's
+    /// docs/receipts/N14.toml both mint Resilience; the plan table's
     /// "Timing" was wrong for the standing record.
     pub const PILLAR: Pillar = Pillar::Resilience;
 }
@@ -785,7 +863,11 @@ impl Court for Cast32ThrashCourt {
         // All three legs (completion/zero-deadlock, typed-refusals-only /
         // zero SDC, conservation) are asserted inside run_court; a typed
         // DeadlockBound/CourtLost is a FAIL, not a harness hang.
-        let summary = run_court(ThrashConfig::small()).ok();
+        // A leg-assertion panic inside run_court is a FAIL verdict, never an
+        // unwinding court harness.
+        let summary = std::panic::catch_unwind(|| run_court(ThrashConfig::small()))
+            .ok()
+            .and_then(Result::ok);
         CourtOutcome {
             verdict: if summary.is_some() { Verdict::Pass } else { Verdict::Fail },
             metrics: vec![

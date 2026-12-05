@@ -134,24 +134,33 @@ fn can_reach(m: u16, target: u16, table: &[Shape]) -> bool {
 /// flavored reading the anti-vacuity adversary is required to trip).
 #[derive(Debug, Default)]
 struct StarvationMonitor {
-    last_fired: [Option<usize>; 6],
-    enabled_since: [Option<usize>; 6],
+    last_fired: Vec<Option<usize>>,
+    enabled_since: Vec<Option<usize>>,
     starved: Vec<usize>,
 }
 
 impl StarvationMonitor {
+    /// Grow the per-transition slots so any table length is indexable
+    /// (a table longer than the six-transition surface must not panic).
+    fn ensure(&mut self, i: usize) {
+        if self.last_fired.len() <= i {
+            self.last_fired.resize(i + 1, None);
+            self.enabled_since.resize(i + 1, None);
+        }
+    }
+
     /// Record enablement of transition `i` at `step`.
     fn observe_enabled(&mut self, i: usize, step: usize) {
-        self.enabled_since[i] = Some(self.enabled_since[i].unwrap_or(step));
-        if let Some(since) = self.enabled_since[i] {
-            if step - since >= SLACK && !self.starved.contains(&i) {
-                self.starved.push(i);
-            }
+        self.ensure(i);
+        let since = *self.enabled_since[i].get_or_insert(step);
+        if step.saturating_sub(since) >= SLACK && !self.starved.contains(&i) {
+            self.starved.push(i);
         }
     }
 
     /// Record a fire of transition `i` at `step`.
     fn observe_fired(&mut self, i: usize, step: usize) {
+        self.ensure(i);
         self.last_fired[i] = Some(step);
         self.enabled_since[i] = None;
     }
@@ -541,23 +550,10 @@ mod tests {
         reachable(m, table).iter().any(|r| r & disposition != 0)
     }
 
-    /// Real-receipt emission for the N15 dossier slot (opt-in via
-    /// `CTT_EMIT_RECEIPTS=1`): runs the box-diamond + starvation court for
-    /// real — exhaustive reachable-marking enumeration, the round-robin
-    /// fair-scheduler law from every reachable marking, and the unfair-
-    /// scheduler starvation counterexample (the positive control) — then
-    /// mints and persists `docs/receipts/N15.json` from that run. Fully
-    /// deterministic: single-threaded pure-net simulation, no LCG, no wall
-    /// clock. Replaces the synthetic `control-subject` placeholder.
-    #[test]
-    fn emit_receipt_when_opted_in() {
+    fn mint_n15_receipt() -> crate::nato::receipt::CourtReceipt {
         use crate::nato::court::{CourtId, CourtOutcome, MetricValue, Pillar, Verdict};
         use crate::nato::receipt::{ControlResult, CourtReceipt};
         use sha2::{Digest, Sha256};
-
-        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
-            return;
-        }
 
         // Positive control: the unfair-scheduler adversary MUST trip the
         // starvation monitor on previous_question — panics otherwise.
@@ -589,7 +585,7 @@ mod tests {
             ],
             scoping: crate::nato::liveness::scoping(),
         };
-        let receipt = CourtReceipt::record(
+        CourtReceipt::record(
             CourtId::N15,
             Pillar::Proof,
             "N15",
@@ -606,18 +602,67 @@ mod tests {
             },
             outcome,
             control,
-        );
+        )
+    }
 
-        let json = receipt.to_json().expect("serialize N15 receipt");
-        let back = CourtReceipt::from_json(&json).expect("receipt must parse back");
+    fn emit_n15_to_dir(receipt: &crate::nato::receipt::CourtReceipt, dir: &std::path::Path) {
+        use crate::nato::court::Verdict;
+
+        let toml = crate::nato::receipts::receipt_to_toml_string(receipt)
+            .unwrap_or_else(|e| panic!("serialize N15 receipt: {e}"));
+        let back = crate::nato::receipts::receipt_from_toml(&toml)
+            .unwrap_or_else(|e| panic!("receipt must parse back: {e}"));
         assert_eq!(back.verdict, Verdict::Pass);
         assert!(back.positive_control.passed());
         assert_ne!(back.subject_sha, "control-subject");
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
-        let path = dir.join("N15.json");
-        if let Err(e) = std::fs::write(&path, json) {
-            println!("skipping N15 receipt emission: cannot write {}: {e}", path.display());
+        match crate::nato::receipts::persist(dir, std::slice::from_ref(receipt)) {
+            Ok(written) => {
+                assert_eq!(written.len(), 1);
+                assert!(
+                    written[0].ends_with("N15.toml"),
+                    "N15 emitter must write N15.toml, got {}",
+                    written[0].display()
+                );
+            }
+            Err(crate::nato::receipts::PersistError::Io { path, message }) => {
+                println!(
+                    "skipping N15 receipt emission: cannot write {}: {message}",
+                    path.display()
+                );
+            }
+            Err(e) => panic!("persist N15 receipt failed: {e}"),
         }
+    }
+
+    /// Real-receipt emission for the N15 dossier slot (opt-in via
+    /// `CTT_EMIT_RECEIPTS=1`): runs the box-diamond + starvation court for
+    /// real — exhaustive reachable-marking enumeration, the round-robin
+    /// fair-scheduler law from every reachable marking, and the unfair-
+    /// scheduler starvation counterexample (the positive control) — then
+    /// mints and persists `docs/receipts/N15.toml` from that run. Fully
+    /// deterministic: single-threaded pure-net simulation, no LCG, no wall
+    /// clock. Replaces the synthetic `control-subject` placeholder.
+    #[test]
+    fn emit_receipt_when_opted_in() {
+        if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
+            return;
+        }
+        let receipt = mint_n15_receipt();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
+        emit_n15_to_dir(&receipt, &dir);
+    }
+
+    #[test]
+    fn emit_persists_n15_toml_in_tempdir() {
+        let tmp = tempfile::tempdir()
+            .unwrap_or_else(|e| panic!("tempdir for N15 emission test failed: {e}"));
+        let receipt = mint_n15_receipt();
+        emit_n15_to_dir(&receipt, tmp.path());
+        assert!(tmp.path().join("N15.toml").is_file());
+        assert!(!tmp.path().join("N15.json").exists());
+        let loaded = crate::nato::receipts::load_dir(tmp.path())
+            .unwrap_or_else(|e| panic!("N15 receipt must reload via load_dir: {e}"));
+        assert_eq!(loaded, vec![receipt]);
     }
 }

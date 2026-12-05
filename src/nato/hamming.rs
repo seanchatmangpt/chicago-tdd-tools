@@ -1,11 +1,8 @@
 #![cfg(feature = "nato")]
-// JUSTIFICATION: court items are consumed by its own cfg(test) courts, the
-// N08 registry slot, and the shared probe referenced by the court registry
-// (`HammingProfileCourt`); the leaky-observer control is referenced by the
-// registry's `ControlProbe`.
-#![allow(dead_code)] // N08 registry slot; probes referenced by the court registry (HammingProfileCourt)
-#![allow(unused_imports)]
-// JUSTIFICATION: ScopingRecord feeds only the cfg(test) courts; kept at module scope for doc-link resolution
+// Court items are consumed by the N08 registry slot and the shared probe
+// referenced by the court registry (`HammingProfileCourt`); no inner lint
+// exemptions are carried — unwrap-class calls and dead code are denied here
+// like everywhere else in the library plane.
 //! N08 — Hamming weight/distance profile court (NATO lane CP-N08).
 //!
 //! Ported from `strata_protocol` (commit 6023295 lineage,
@@ -45,7 +42,8 @@
 //!
 //! 1. Welch's two-sample t-test (`crate::nato::timing::welch_t`), NaN-safe:
 //!    zero total variance with equal means is exact equality (maximal
-//!    input independence, treated as pass, mirroring `timing::passes`);
+//!    input independence; now exactly 0.0 from `welch_t`, and an undefined
+//!    NaN never passes — the court Refuses, mirroring `timing::passes`);
 //!    with unequal means it is maximal divergence (fires).
 //! 2. Exact binned-distribution comparison: weight and distance histograms
 //!    over `0..=16` must match class-vs-class within 1% of N per bin.
@@ -90,9 +88,6 @@
     clippy::too_long_first_doc_paragraph,
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
     clippy::explicit_iter_loop,
     clippy::unusual_byte_groupings,
     clippy::unreadable_literal,
@@ -121,6 +116,7 @@ use crate::nato::timing::T_THRESHOLD;
 const N_TIER1: usize = 10_000;
 
 /// Tier-2 sample count: full spec scale per payload class (`#[ignore]`).
+#[cfg(test)]
 const N_TIER2: usize = 100_000;
 
 /// Max per-bin share divergence for the exact binned comparison.
@@ -133,16 +129,17 @@ const SEED: u64 = 0x4E41_544F_4E30_3807;
 /// Initial 16-bit PN64 marking for both chains.
 const INITIAL_MARKING: u64 = 0x0002;
 
-/// Welch decision rule, NaN-safe: NaN (zero total variance) with the
-/// means we never get to compare is treated as exact equality — pass;
-/// otherwise accept only when |t| is below the N05-mirrored threshold.
+/// Welch decision rule: accept only a finite t below the N05-mirrored
+/// threshold. NaN (undefined statistic) never accepts; `welch_t` reports
+/// zero variance with equal means as exactly 0.0 and differing means as a
+/// finite capped value.
 fn accepts(t: f64) -> bool {
-    t.is_nan() || t.abs() < T_THRESHOLD
+    t.is_finite() && t.abs() < T_THRESHOLD
 }
 
 /// Fires = the rule rejects: finite t at or above the threshold.
 fn fires(t: f64) -> bool {
-    !t.is_nan() && t.abs() >= T_THRESHOLD
+    t.is_finite() && t.abs() >= T_THRESHOLD
 }
 
 /// Collected profile for one payload class.
@@ -243,34 +240,37 @@ fn max_bin_diff(hi: &[u64; 17], lo: &[u64; 17], n: usize) -> f64 {
 // consumer reads the same probe.
 // ---------------------------------------------------------------------------
 
-/// One real tier-1 profile-court run: the HIGH/LOW clean-observer chains
-/// plus the Welch and binned-distribution metrics derived from them.
+/// One real tier-1 profile-court run: the HIGH/LOW clean-observer chains,
+/// from which the Welch and binned-distribution metrics are derived.
 pub(crate) struct N08ProbeRun {
     /// HIGH (0xFFFF) payload-class chain profile.
     pub hi: Profile,
     /// LOW (0x0000) payload-class chain profile.
     pub lo: Profile,
-    /// Welch t over the weight samples.
-    pub t_w: f64,
-    /// Welch t over the distance samples.
-    pub t_d: f64,
-    /// Max per-bin weight-histogram divergence.
-    pub w_bin: f64,
-    /// Max per-bin distance-histogram divergence.
-    pub d_bin: f64,
+}
+
+impl N08ProbeRun {
+    /// Welch and binned-distribution metrics derived from the stored HIGH/
+    /// LOW chain profiles: the court adapter, the receipt mint, and the
+    /// tests all read this one derivation path (anti-drift law).
+    pub(crate) fn metrics(&self) -> (f64, f64, f64, f64) {
+        (
+            crate::nato::timing::welch_t(&self.hi.weights, &self.lo.weights),
+            crate::nato::timing::welch_t(&self.hi.distances, &self.lo.distances),
+            max_bin_diff(&self.hi.weight_hist, &self.lo.weight_hist, N_TIER1),
+            max_bin_diff(&self.hi.distance_hist, &self.lo.distance_hist, N_TIER1),
+        )
+    }
 }
 
 /// Run the real tier-1 main court (HIGH 0xFFFF vs LOW 0x0000 clean chains at
-/// the calibrated 10k prefix) and derive its metrics. Deterministic: fixed
-/// LCG seed, no wall clock, no environment.
+/// the calibrated 10k prefix). Deterministic: fixed LCG seed, no wall clock,
+/// no environment.
 pub(crate) fn n08_probe() -> N08ProbeRun {
-    let hi = run_chain(SEED, 0xFFFF, N_TIER1, observe_clean);
-    let lo = run_chain(SEED, 0x0000, N_TIER1, observe_clean);
-    let t_w = crate::nato::timing::welch_t(&hi.weights, &lo.weights);
-    let t_d = crate::nato::timing::welch_t(&hi.distances, &lo.distances);
-    let w_bin = max_bin_diff(&hi.weight_hist, &lo.weight_hist, N_TIER1);
-    let d_bin = max_bin_diff(&hi.distance_hist, &lo.distance_hist, N_TIER1);
-    N08ProbeRun { hi, lo, t_w, t_d, w_bin, d_bin }
+    N08ProbeRun {
+        hi: run_chain(SEED, 0xFFFF, N_TIER1, observe_clean),
+        lo: run_chain(SEED, 0x0000, N_TIER1, observe_clean),
+    }
 }
 
 /// The Welch decision rule must have POWER — the leaky-observer mutant MUST
@@ -291,7 +291,7 @@ fn n08_hamming_profile_is_input_independent_tier1() {
         "10,000-step chained kernel profile court per payload class (HIGH 0xFFFF / LOW 0x0000), Welch t + 1%-per-bin histogram comparison, plus firing negative control",
         "calibrated Tier-1 prefix: 10k samples per class vs the 100k spec scale",
     );
-    disclosure.validate().expect("tier-1 scoping disclosure must validate");
+    assert!(disclosure.validate().is_ok(), "tier-1 scoping disclosure must validate");
 
     let run = n08_probe();
     let hi = &run.hi;
@@ -310,10 +310,7 @@ fn n08_hamming_profile_is_input_independent_tier1() {
         lo.weights.len()
     );
 
-    let t_w = run.t_w;
-    let t_d = run.t_d;
-    let max_w_bin_diff = run.w_bin;
-    let max_d_bin_diff = run.d_bin;
+    let (t_w, t_d, max_w_bin_diff, max_d_bin_diff) = run.metrics();
 
     // Anti-vacuity: the profile itself must be non-degenerate.
     let populated =
@@ -360,7 +357,7 @@ fn n08_negative_control_court_has_power_tier1() {
 /// Real-receipt emission for the N08 dossier slot (opt-in via
 /// `CTT_EMIT_RECEIPTS=1`): runs the tier-1 fast tier for real — the main
 /// profile court at the calibrated 10k prefix plus the firing leaky-observer
-/// negative control — then mints and persists `docs/receipts/N08.json` from
+/// negative control — then mints and persists `docs/receipts/N08.toml` from
 /// that run. Deterministic: fixed LCG seed, every metric derived from the
 /// seeded run, `timestamp_ms` pinned at the fixed 0 slot. Replaces the
 /// synthetic `control-subject` placeholder.
@@ -391,10 +388,7 @@ mod receipt_emission {
         // Shared probe (anti-drift law): the same real tier-1 run the
         // #[test] wrapper and the HammingProfileCourt adapter read.
         let run = n08_probe();
-        let t_w = run.t_w;
-        let t_d = run.t_d;
-        let w_bin = run.w_bin;
-        let d_bin = run.d_bin;
+        let (t_w, t_d, w_bin, d_bin) = run.metrics();
         assert!(
             accepts(t_w) && accepts(t_d) && w_bin <= BIN_TOL && d_bin <= BIN_TOL,
             "receipt-tier court run must pass; got t_w={t_w} t_d={t_d} \
@@ -437,28 +431,65 @@ mod receipt_emission {
         )
     }
 
-    /// Mint and persist `docs/receipts/N08.json` from a real tier-1 run.
+    /// Mint and persist `docs/receipts/N08.toml` from a real tier-1 run.
     /// Hermetic by default; opt in with `CTT_EMIT_RECEIPTS=1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the serialization/parse-back failure when the receipt wire
+    /// round-trip does not hold (fail-closed, no panic paths).
     #[test]
-    fn emit_receipt_when_opted_in() {
+    fn emit_receipt_when_opted_in() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::var("CTT_EMIT_RECEIPTS").ok().as_deref() != Some("1") {
-            return;
+            return Ok(());
         }
         let receipt = mint();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
+        emit_to_dir(&receipt, &dir)
+    }
 
+    fn emit_to_dir(
+        receipt: &CourtReceipt,
+        dir: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // Verify before persisting: honest verdict, firing control, real
         // subject identity, digest-consistent parse-back.
-        let json = receipt.to_json().expect("serialize N08 receipt");
-        let back = CourtReceipt::from_json(&json).expect("receipt must parse back");
+        let toml = crate::nato::receipts::receipt_to_toml_string(receipt)?;
+        let back = crate::nato::receipts::receipt_from_toml(&toml)?;
         assert_eq!(back.verdict, Verdict::Pass);
         assert!(back.positive_control.passed());
         assert_ne!(back.subject_sha, "control-subject");
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
-        let path = dir.join("N08.json");
-        if let Err(e) = std::fs::write(&path, json) {
-            println!("skipping N08 receipt emission: cannot write {}: {e}", path.display());
+        match crate::nato::receipts::persist(dir, std::slice::from_ref(receipt)) {
+            Ok(written) => {
+                assert_eq!(written.len(), 1);
+                assert!(
+                    written[0].ends_with("N08.toml"),
+                    "N08 emitter must write N08.toml, got {}",
+                    written[0].display()
+                );
+            }
+            Err(crate::nato::receipts::PersistError::Io { path, message }) => {
+                println!(
+                    "skipping N08 receipt emission: cannot write {}: {message}",
+                    path.display()
+                );
+            }
+            Err(e) => return Err(Box::new(e)),
         }
+        Ok(())
+    }
+
+    #[test]
+    fn emit_persists_n08_toml_in_tempdir() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let receipt = mint();
+        emit_to_dir(&receipt, tmp.path())?;
+        assert!(tmp.path().join("N08.toml").is_file());
+        assert!(!tmp.path().join("N08.json").exists());
+        let loaded = crate::nato::receipts::load_dir(tmp.path())?;
+        assert_eq!(loaded, vec![receipt]);
+        Ok(())
     }
 }
 
@@ -471,7 +502,11 @@ fn n08_hamming_profile_is_input_independent_tier2() {
         "N08: Hamming weight/distance profile across successive states is input-independent",
         "100,000-step chained kernel profile court per payload class (HIGH 0xFFFF / LOW 0x0000), Welch t + 1%-per-bin histogram comparison",
     );
-    disclosure.validate().expect("tier-2 scoping disclosure must validate");
+    assert!(
+        disclosure.validate().is_ok(),
+        "tier-2 scoping disclosure must validate: {:?}",
+        disclosure.validate().err()
+    );
 
     let hi = run_chain(SEED, 0xFFFF, N_TIER2, observe_clean);
     let lo = run_chain(SEED, 0x0000, N_TIER2, observe_clean);
@@ -539,7 +574,7 @@ impl HammingProfileCourt {
     pub const ID: CourtId = CourtId::N08;
     /// Capability pillar. Must match the emitter's mint
     /// (`emit_receipt`, this file) and the on-disk
-    /// `docs/receipts/N08.json` — adapters align to emitter
+    /// `docs/receipts/N08.toml` — adapters align to emitter
     /// receipts, never to a plan table.
     pub const PILLAR: Pillar = Pillar::Security;
 }
@@ -566,15 +601,33 @@ impl Court for HammingProfileCourt {
         // #[test] wrapper and the receipt emitter's mint read — the metrics
         // cannot diverge.
         let r = n08_probe();
-        let holds = accepts(r.t_w) && accepts(r.t_d) && r.w_bin <= BIN_TOL && r.d_bin <= BIN_TOL;
+        let (t_w, t_d, w_bin, d_bin) = r.metrics();
+        if ![t_w, t_d, w_bin, d_bin].iter().all(|x| x.is_finite()) {
+            // Undefined statistic: the court did not evaluate the candidate.
+            // Non-finite floats are not persistable, so none are emitted.
+            return CourtOutcome {
+                verdict: Verdict::Refused,
+                metrics: vec![
+                    ("n_per_class", MetricValue::U64(N_TIER1 as u64)),
+                    ("error", MetricValue::Str("undefined_or_non_finite_statistic".to_string())),
+                ],
+                scoping: ScopingRecord::partial(
+                    "N08: Hamming weight/distance profile across successive states is input-independent",
+                    "registry-tier run produced an undefined or non-finite statistic before \
+                     any verdict could be graded",
+                    "measurement refused: Welch t or bin divergence was not finite",
+                ),
+            };
+        }
+        let holds = accepts(t_w) && accepts(t_d) && w_bin <= BIN_TOL && d_bin <= BIN_TOL;
         CourtOutcome {
             verdict: if holds { Verdict::Pass } else { Verdict::Fail },
             metrics: vec![
                 ("n_per_class", MetricValue::U64(N_TIER1 as u64)),
-                ("welch_t_weight", MetricValue::F64(r.t_w)),
-                ("welch_t_distance", MetricValue::F64(r.t_d)),
-                ("max_bin_diff_weight", MetricValue::F64(r.w_bin)),
-                ("max_bin_diff_distance", MetricValue::F64(r.d_bin)),
+                ("welch_t_weight", MetricValue::F64(t_w)),
+                ("welch_t_distance", MetricValue::F64(t_d)),
+                ("max_bin_diff_weight", MetricValue::F64(w_bin)),
+                ("max_bin_diff_distance", MetricValue::F64(d_bin)),
             ],
             scoping: ScopingRecord::partial(
                 "N08: Hamming weight/distance profile across successive states is input-independent",
