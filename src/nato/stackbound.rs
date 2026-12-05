@@ -196,8 +196,10 @@ fn strip_cfg_test_modules(src: &str) -> (String, usize) {
         if depth != 0 {
             break;
         }
-        let end_abs =
-            abs_brace + out[abs_brace..].char_indices().nth(m).map(|(b, _)| b).unwrap_or(0) + 1;
+        // `m` indexes a char within `chars` (m < len when depth hit 0), so
+        // nth(m) is Some; if not, stop rather than excise a wrong region.
+        let Some((close_off, _)) = out[abs_brace..].char_indices().nth(m) else { break };
+        let end_abs = abs_brace + close_off + 1;
         out.replace_range(pos..end_abs, "");
         removed += 1;
     }
@@ -299,7 +301,7 @@ fn callees(body: &str) -> Vec<String> {
         if !base.is_empty()
             && at_boundary
             && !KEYWORDS.contains(&base.as_str())
-            && !base.chars().next().unwrap().is_ascii_digit()
+            && !base.starts_with(|c: char| c.is_ascii_digit())
         {
             out.push(base);
         }
@@ -457,15 +459,17 @@ fn workload() -> u64 {
 /// Child-process probe mode: run [`workload`] on a thread with exactly
 /// `stack_bytes` and store its digest in [`SUCCESS`]; the harness then exits
 /// normally. Stack overflow kills the child process outright.
-fn child_probe(stack_bytes: usize) {
+fn child_probe(stack_bytes: usize) -> Result<(), String> {
     let handle = std::thread::Builder::new()
         .stack_size(stack_bytes)
         .spawn(|| {
             let digest = workload();
             SUCCESS.store(digest, AtomicOrdering::SeqCst);
         })
-        .expect("N16 probe thread spawn failed (stack below PTHREAD_STACK_MIN)");
-    handle.join().expect("N16 probe thread panicked");
+        .map_err(|e| {
+            format!("N16 probe thread spawn failed (stack below PTHREAD_STACK_MIN): {e}")
+        })?;
+    handle.join().map_err(|_| "N16 probe thread panicked".to_string())
 }
 
 static SUCCESS: AtomicU64 = AtomicU64::new(0);
@@ -474,10 +478,10 @@ static SUCCESS: AtomicU64 = AtomicU64::new(0);
 /// digest on a 32 KiB thread stack.
 #[ignore = "nato-tier3"]
 #[test]
-fn n16_workload_100k_transitions_on_32kib_thread() {
+fn n16_workload_100k_transitions_on_32kib_thread() -> Result<(), String> {
     if let Ok(sz) = std::env::var(PROBE_ENV) {
-        child_probe(sz.parse().expect("bad probe stack size"));
-        return;
+        let bytes: usize = sz.parse().map_err(|e| format!("bad probe stack size {sz:?}: {e}"))?;
+        return child_probe(bytes);
     }
     let expected = workload();
     let digest = Arc::new(AtomicU64::new(0));
@@ -487,13 +491,14 @@ fn n16_workload_100k_transitions_on_32kib_thread() {
         .spawn(move || {
             digest_t.store(workload(), AtomicOrdering::SeqCst);
         })
-        .expect("32 KiB probe thread spawn failed");
-    handle.join().expect("32 KiB probe thread panicked");
+        .map_err(|e| format!("32 KiB probe thread spawn failed: {e}"))?;
+    handle.join().map_err(|_| "32 KiB probe thread panicked".to_string())?;
     let observed = digest.load(AtomicOrdering::SeqCst);
     assert_eq!(
         observed, expected,
         "N16: 32 KiB-thread digest diverged from the parent-thread reference — workload results are stack-dependent"
     );
+    Ok(())
 }
 
 /// Leg 4: descend the ladder 32768 -> 4096, each point in a child process
@@ -502,22 +507,22 @@ fn n16_workload_100k_transitions_on_32kib_thread() {
 /// records the honest headroom statement. Release-profile court.
 #[ignore = "nato-tier3"]
 #[test]
-fn n16_measured_min_stack_ladder_via_child_probes() {
+fn n16_measured_min_stack_ladder_via_child_probes() -> Result<(), String> {
     if std::env::var(PROBE_ENV).is_ok() {
-        return; // child mode is handled by the 32 KiB leg's guard
+        return Ok(()); // child mode is handled by the 32 KiB leg's guard
     }
-    let exe = std::env::current_exe().expect("current_exe");
-    let probe = |stack: usize| -> bool {
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let probe = |stack: usize| -> Result<bool, String> {
         let out = Command::new(&exe)
             .env(PROBE_ENV, stack.to_string())
             .output()
-            .expect("spawn probe child");
-        out.status.success()
+            .map_err(|e| format!("spawn probe child: {e}"))?;
+        Ok(out.status.success())
     };
     let mut min_ok = None;
     let mut failed_at = None;
     for sz in LADDER {
-        if probe(sz) {
+        if probe(sz)? {
             min_ok = Some(sz);
             break;
         }
@@ -537,6 +542,7 @@ fn n16_measured_min_stack_ladder_via_child_probes() {
     eprintln!(
         "N16 measured min surviving stack: {min_ok} bytes (ladder {LADDER:?}; recursion depth = 1 proven by tier 1a; whole-chain footprint at page granularity, release-profile figure)"
     );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +611,13 @@ fn cycles_in(file: &str, src: &str) -> Vec<String> {
 }
 
 pub(crate) fn stackbound_positive_control() -> bool {
-    !heap_violations_in("mutant.rs", HEAP_MUTANT_SRC).is_empty() && stackbound_recursion_control()
+    // An audit-vacuity panic inside the control reads as "control did not
+    // fire" (false), never an unwinding harness.
+    std::panic::catch_unwind(|| {
+        !heap_violations_in("mutant.rs", HEAP_MUTANT_SRC).is_empty()
+            && stackbound_recursion_control()
+    })
+    .unwrap_or(false)
 }
 
 /// Audit W3: the cycle detector's vacuity control — a self-recursive fn
@@ -649,8 +661,23 @@ impl StackBoundCourt {
 /// [`CourtOutcome`]. Panics (leg assertions) are the Fail path's evidence;
 /// a clean return is Pass.
 pub(crate) fn stackbound_run_court_probe() -> CourtOutcome {
-    let (fn_count, edges) = stackbound_zero_recursion_probe();
-    let heap_hits = stackbound_heap_audit_probe();
+    // Leg assertions panic on violation; surface that as a typed Fail verdict
+    // instead of unwinding through the court registry.
+    let legs = std::panic::catch_unwind(|| {
+        let r = stackbound_zero_recursion_probe();
+        (r, stackbound_heap_audit_probe())
+    });
+    let Ok(((fn_count, edges), heap_hits)) = legs else {
+        return CourtOutcome {
+            verdict: Verdict::Fail,
+            metrics: Vec::new(),
+            scoping: ScopingRecord::partial(
+                "stack bound for the PN64 hot path: zero recursion and zero heap",
+                "none: an audit leg assertion fired",
+                "recursion, heap-token, or audit-vacuity assertion violated (see panic message)",
+            ),
+        };
+    };
     CourtOutcome {
         verdict: Verdict::Pass,
         metrics: vec![

@@ -300,9 +300,17 @@ pub fn orthogonality_positive_control() -> bool {
         w ^ ((flags & 0x01) as u64) // spill flags bit 0 into D0
     };
     // Sentinel diff against the true kernel pack must flag the spill.
+    // Judge the mutant by the census's own rule (bits differing OUTSIDE the
+    // written field, D4 flags = bits 56..64), and require the true kernel
+    // pack to be silent under the same rule, so the control has teeth both ways.
+    let (lo, width) = field_placement(4);
+    let field_mask: u64 = if width == 16 { 0xFFFFu64 << lo } else { 0xFFu64 << lo };
     let sentinel = pn64::pack(0xA5A5, 0x5A5A, 0xA5A5, 0xC3, 0x3C);
     let mutant = spilling_pack(0xA5A5, 0x5A5A, 0xA5A5, 0xC3, 0x3D);
-    mutant != sentinel && (mutant ^ sentinel) & 0xFFFF != 0
+    let clean = pn64::pack(0xA5A5, 0x5A5A, 0xA5A5, 0xC3, 0x3D);
+    let mutant_spills = (mutant ^ sentinel) & !field_mask != 0;
+    let clean_silent = (clean ^ sentinel) & !field_mask == 0;
+    mutant_spills && clean_silent
 }
 
 /// N02 coordinate orthogonality court.
@@ -355,7 +363,19 @@ impl Court for OrthogonalityCourt {
             + sentinel.bit_spills
             + chain.bit_spills;
         CourtOutcome {
-            verdict: if spills == 0 { Verdict::Pass } else { Verdict::Fail },
+            // A census that exercised zero cells proves nothing: Pass needs
+            // zero spills AND every census leg actually ran.
+            verdict: if spills == 0
+                && pack.cells > 0
+                && fire.cells > 0
+                && commit.cells > 0
+                && sentinel.cells > 0
+                && chain.cells > 0
+            {
+                Verdict::Pass
+            } else {
+                Verdict::Fail
+            },
             metrics: vec![
                 ("pack_cells", MetricValue::U64(pack.cells)),
                 ("fire_cells", MetricValue::U64(fire.cells)),

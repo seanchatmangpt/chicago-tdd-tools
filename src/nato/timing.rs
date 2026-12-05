@@ -44,10 +44,8 @@
 //! Chicago discipline: real CPU timing of real executions, no mocks; the
 //! assertion is on measured state (t-statistic), not call counts.
 
-// Lint-scope note: NATO court-harness and ledger wire-format modules use
-// domain literals, metric casts, and court-assertion panics by design; the
-// style-class lints below are allowed at module scope with this
-// justification rather than 300+ inline permits.
+// Lint-scope note: NATO court-harness modules use domain literals and metric
+// casts by design; unwrap/expect/panic remain denied at crate root.
 #![allow(
     clippy::doc_markdown,
     clippy::must_use_candidate,
@@ -62,9 +60,6 @@
     clippy::doc_lazy_continuation,
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
     clippy::explicit_iter_loop,
     clippy::unusual_byte_groupings,
     clippy::unreadable_literal,
@@ -279,11 +274,17 @@ fn median(v: &mut [f64]) -> f64 {
 
 /// Welch's two-sample t-statistic (unequal variances, unequal n).
 ///
-/// Returns NaN when either sample has zero variance (both classes quantize
-/// to the same timer-quantum level — the strongest no-divergence signal this
-/// clock can produce) or either slice has fewer than 2 elements.
+/// Magnitude cap for a Welch t whose denominator is zero while the means
+/// differ (infinite evidence of divergence, reported as a finite value so it
+/// can be persisted in a receipt).
+pub const T_CAP: f64 = 1.0e6;
+
+/// Returns NaN only when the statistic is undefined: either slice has fewer
+/// than 2 elements or any input is non-finite. Zero total variance with equal
+/// means is exactly 0.0 (no divergence); zero variance with differing means
+/// is `+/-T_CAP`. The result is always finite or NaN, never infinite.
 pub fn welch_t(a: &[f64], b: &[f64]) -> f64 {
-    if a.len() < 2 || b.len() < 2 {
+    if a.len() < 2 || b.len() < 2 || a.iter().chain(b.iter()).any(|x| !x.is_finite()) {
         return f64::NAN;
     }
     let n1 = a.len() as f64;
@@ -292,13 +293,27 @@ pub fn welch_t(a: &[f64], b: &[f64]) -> f64 {
     let m2 = b.iter().sum::<f64>() / n2;
     let v1 = a.iter().map(|x| (x - m1) * (x - m1)).sum::<f64>() / (n1 - 1.0);
     let v2 = b.iter().map(|x| (x - m2) * (x - m2)).sum::<f64>() / (n2 - 1.0);
-    (m1 - m2) / ((v1 / n1) + (v2 / n2)).sqrt()
+    let se = ((v1 / n1) + (v2 / n2)).sqrt();
+    let diff = m1 - m2;
+    if !diff.is_finite() || !se.is_finite() {
+        return f64::NAN;
+    }
+    if se == 0.0 {
+        return if diff == 0.0 { 0.0 } else { T_CAP.copysign(diff) };
+    }
+    let t = diff / se;
+    if t.is_finite() {
+        t.clamp(-T_CAP, T_CAP)
+    } else {
+        T_CAP.copysign(diff)
+    }
 }
 
-/// Pass predicate for a Welch t outcome: NaN (zero variance) or |t| < 4.5.
+/// Pass predicate for a Welch t outcome: finite and |t| < 4.5. NaN
+/// (undefined statistic) never passes.
 #[must_use]
 pub fn passes(t: f64) -> bool {
-    t.is_nan() || t.abs() < T_THRESHOLD
+    t.is_finite() && t.abs() < T_THRESHOLD
 }
 
 /// Minimum observed positive `Instant::now()` delta over a 5 ms busy census
@@ -352,6 +367,15 @@ pub struct Measurement {
 /// Soundness floors are enforced as typed errors, not asserts: the timing
 /// window must provably exceed the clock resolution, else the court refuses
 /// to grade a vacuous measurement.
+///
+/// # Errors
+///
+/// Returns [`TimingCourtError::InsufficientSamples`] if `batches < 1`,
+/// `iters < 2`, or `reps < 1`; [`TimingCourtError::TimingWindowTooCoarse`] if
+/// the fastest raw burst does not exceed `20x` clock resolution;
+/// [`TimingCourtError::BatchSpanTooShort`] if the shortest batch span does not
+/// exceed `100x` clock resolution; or [`TimingCourtError::BehavioralMismatch`]
+/// if valid and refusal testcases yield identical outputs.
 pub fn measure<F>(
     cfg: BurstConfig,
     resolution: f64,
@@ -472,7 +496,10 @@ pub struct CourtOutcome {
 impl CourtOutcome {
     /// The t-statistic of the last attempt.
     ///
-    /// Returns a typed error rather than panicking if no attempt ran.
+    /// # Errors
+    ///
+    /// Returns [`TimingCourtError::InsufficientSamples`] if no measurement
+    /// attempt was recorded.
     pub fn final_t(&self) -> Result<f64, TimingCourtError> {
         self.attempts
             .last()
@@ -484,6 +511,12 @@ impl CourtOutcome {
 /// N05 court over one kernel: full measurement; on |t| >= 4.5 rerun idle
 /// (up to 4 attempts total) before concluding — machine noise vs genuine
 /// divergence, all attempt t-statistics reported.
+///
+/// # Errors
+///
+/// Propagates [`TimingCourtError`] from [`measure`] when the clock window is
+/// too coarse, batch spans are too short, samples are insufficient, or the
+/// kernel fails behavioral separation.
 pub fn run_court<F>(cfg: BurstConfig, mut f: F) -> Result<CourtOutcome, TimingCourtError>
 where
     F: FnMut(u64, u64) -> u64,
@@ -601,6 +634,33 @@ impl Court for TimingCourt {
         // `#[ignore]`d test). Err is a soundness refusal (timer too coarse,
         // vacuous samples, behavioral mismatch), never a Pass.
         match run_court(BurstConfig::SMOKE, kernel) {
+            Ok(outcome)
+                if !outcome.final_t().is_ok_and(f64::is_finite)
+                    || !outcome.min_raw_sample_ns.is_finite()
+                    || !outcome.min_batch_span_ns.is_finite()
+                    || !outcome.resolution_ns.is_finite() =>
+            {
+                // Undefined statistic or non-finite measurement: the court did
+                // not evaluate the candidate. Refused with a finite/typed
+                // metric set (non-finite floats are not persistable).
+                RegistryCourtOutcome {
+                    verdict: Verdict::Refused,
+                    metrics: vec![
+                        ("attempts", MetricValue::U64(outcome.attempts.len() as u64)),
+                        (
+                            "error",
+                            MetricValue::Str("undefined_or_non_finite_statistic".to_string()),
+                        ),
+                    ],
+                    scoping: ScopingRecord::partial(
+                        "full spec-class dudect measurement proving |t| < 4.5 for the branchless \
+                         kernel",
+                        "court measurement produced an undefined or non-finite statistic before \
+                         any verdict could be graded",
+                        "measurement refused: Welch t or a soundness metric was not finite",
+                    ),
+                }
+            }
             Ok(outcome) => {
                 let t = outcome.final_t().unwrap_or(f64::NAN);
                 RegistryCourtOutcome {
@@ -668,9 +728,15 @@ mod tests {
         let t = welch_t(&a, &b);
         assert!(t < -T_THRESHOLD, "disjoint means must give |t| large: {t}");
         assert!(!passes(t));
-        // Zero variance -> NaN -> passes (strongest no-divergence signal).
-        assert!(welch_t(&[5.0; 4], &[5.0; 4]).is_nan());
-        assert!(passes(f64::NAN));
+        assert_eq!(t, -T_CAP, "zero variance + differing means is capped, never inf");
+        // Zero variance, equal means -> exactly 0.0 (no divergence), passes.
+        assert_eq!(welch_t(&[5.0; 4], &[5.0; 4]), 0.0);
+        assert!(passes(0.0));
+        // Undefined statistic is NaN and NEVER passes.
+        assert!(welch_t(&[5.0], &[5.0; 4]).is_nan());
+        assert!(welch_t(&[f64::NAN, 1.0], &[5.0; 4]).is_nan());
+        assert!(!passes(f64::NAN));
+        assert!(!passes(f64::INFINITY));
     }
 
     #[test]

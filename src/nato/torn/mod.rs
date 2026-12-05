@@ -409,7 +409,7 @@ fn run_hammer(total: u64) -> u64 {
         }));
     }
     for j in joins {
-        j.join().expect("writer/reader thread panicked");
+        assert!(j.join().is_ok(), "writer/reader thread panicked");
     }
     // Recovery: republish the final seq and require self-verification.
     let final_seq = total;
@@ -521,18 +521,21 @@ fn run_casring(per_writer: u64) -> u64 {
         }));
     }
     for j in joins {
-        j.join().expect("thread panicked");
+        assert!(j.join().is_ok(), "thread panicked");
     }
     assert_eq!(drained.load(AOrd::Relaxed), drained_target, "all commits drained");
     assert_eq!(garbage.load(AOrd::Relaxed), 0, "garbage words drained");
     // Post-run typed-refusal census (deterministic, single-threaded).
-    let s = ring.claim().expect("recycled slot after run");
-    assert_eq!(ring.abandon(s), Ok(()));
-    assert_eq!(
-        ring.abandon(s),
-        Err(ConsensusError::SlotNotClaimed),
-        "double abandon must refuse typed"
-    );
+    let claimed = ring.claim();
+    assert!(claimed.is_some(), "recycled slot after run");
+    if let Some(s) = claimed {
+        assert_eq!(ring.abandon(s), Ok(()));
+        assert_eq!(
+            ring.abandon(s),
+            Err(ConsensusError::SlotNotClaimed),
+            "double abandon must refuse typed"
+        );
+    }
     assert_eq!(
         ring.abandon(SlotId(RING + 1)),
         Err(ConsensusError::SlotNotClaimed),

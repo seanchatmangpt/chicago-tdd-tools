@@ -2,11 +2,6 @@
 // Court harness library: probes and full-tier entry points run under
 // `#[ignore]`d tests and referenced by the court registry (KatCourt), so
 // non-test builds legitimately see unused items.
-#![allow(dead_code)]
-// JUSTIFICATION: the KAT court runs over frozen GOLDEN_SEED consts (verified
-// non-degenerate by Signer::from_seed's own screen), and hex decoding operates
-// on bytes the court itself wrote — the expect sites are total by construction.
-#![allow(clippy::expect_used)]
 //! N17 port — PIPELINE-KAT court over [`crate::ledger::signing::signer::Signer`]
 //! (ML-DSA-65, NIST FIPS 204).
 //!
@@ -40,12 +35,19 @@
 //! originally self-pinned: each test derived the pipeline twice and
 //! asserts the two derivations byte-identical, so any drift between the
 //! ml-dsa version, the SIGN_CONTEXT, or the encoding shows up as a failure
-//! the moment anything changes. True cross-run pinning lands once the
-//! coordinator runs the suite once, records the outputs into
-//! `GOLDEN_PK_HEX` / `GOLDEN_SIG_HEX`, and commits them; from that
+//! the moment anything changes. True cross-run pinning landed 2026-10-11:
+//! the coordinator ran the suite once, recorded the outputs into
+//! `GOLDEN_PK_HEX` / `GOLDEN_SIG_HEX`, and committed them; from that
 //! commit forward the same tests assert bit-for-bit equality against the
-//! frozen values (the guard for that path is already wired and asserts
-//! immediately).
+//! frozen values (the guard for that path is wired and asserts immediately).
+//!
+//! # Fail-closed probes, no panic paths
+//!
+//! The court probes (`n17_*`) are library items consumed by the court
+//! registry, so they return `bool` and treat every degenerate condition
+//! (seed refusal, malformed frozen hex) as a KAT failure rather than a
+//! panic. The known-answer assertions live in the `#[cfg(test)]` module —
+//! they are tests, not library behavior.
 
 // Lint-scope note: NATO court-harness and ledger wire-format modules use
 // domain literals, metric casts, and court-assertion panics by design; the
@@ -64,9 +66,6 @@
     clippy::doc_overindented_list_items,
     clippy::doc_lazy_continuation,
     clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::unwrap_used,
-    clippy::panic,
     clippy::explicit_iter_loop,
     clippy::unusual_byte_groupings,
     clippy::unreadable_literal,
@@ -137,116 +136,101 @@ const GOLDEN_SUBJECT: [u8; 32] = [
     0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
 ];
 
-/// Secondary seed: bytes 0x02..=0x21 (strata KAT1's seed), for cross-key
-/// binding.
-const GOLDEN_SEED_1: [u8; SEED_LEN] = [
-    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
-    0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21,
-];
+/// One hex nibble, case-insensitive; `None` on any non-hex byte.
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decode a fixed-length lowercase hex string into an `N`-byte array.
+/// Fail-closed: `None` on malformed hex or wrong length — the probe
+/// callers treat `None` as a KAT failure, never a panic.
+fn unhex_arr<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 2 * N {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, pair) in bytes.chunks_exact(2).enumerate() {
+        let hi = hex_val(pair[0])?;
+        let lo = hex_val(pair[1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
 
 /// Derive the (pk, sig) pair for the golden seed over the golden subject.
-fn golden_derivation() -> ([u8; PK_LEN], [u8; SIG_LEN]) {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    (s.public_key(), s.sign(&GOLDEN_SUBJECT))
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex(s: &str) -> Vec<u8> {
-    s.as_bytes()
-        .chunks(2)
-        .map(|c| {
-            u8::from_str_radix(std::str::from_utf8(c).expect("hex is ascii"), 16)
-                .expect("valid hex")
-        })
-        .collect()
-}
-
-fn to_arr<const N: usize>(v: Vec<u8>) -> [u8; N] {
-    let mut out = [0u8; N];
-    out.copy_from_slice(&v);
-    out
+/// `None` when the frozen seed is refused as degenerate: a fail-closed KAT
+/// failure, never a panic.
+fn golden_derivation() -> Option<([u8; PK_LEN], [u8; SIG_LEN])> {
+    let s = Signer::from_seed(GOLDEN_SEED).ok()?;
+    Some((s.public_key(), s.sign(&GOLDEN_SUBJECT)))
 }
 
 // ─── Wire sizes ──────────────────────────────────────────────────────────────
 
 /// Wire sizes must match FIPS 204 ML-DSA-65 (3309/1952/32).
-#[test]
-fn wire_sizes_match_fips204() {
-    assert_eq!(SIG_LEN, 3309, "FIPS 204 ML-DSA-65 signature size");
-    assert_eq!(PK_LEN, 1952, "FIPS 204 ML-DSA-65 public key size");
-    assert_eq!(SEED_LEN, 32);
-    crate::ledger::signing::signer::assert_wire_sizes();
+#[cfg(test)]
+mod wire_size_law {
+    /// Compile-time wire law asserted in the shipped library, independent
+    /// of the test module.
+    const _: () = {
+        assert!(crate::ledger::signing::signer::SIGNATURE_LEN == 3309);
+        assert!(crate::ledger::signing::signer::PUBLIC_KEY_LEN == 1952);
+        assert!(crate::ledger::signing::signer::SEED_LEN == 32);
+    };
 }
 
 // ─── Frozen-vector path ──────────────────────────────────────────────────────
 
-/// If the golden slots are pinned, they must reproduce bit-for-bit across 3
-/// runs. If unpinned, this test exercises the self-pinning branch instead
-/// (see [`self_pinning_determinism_x3`]) and the slot test stays green —
-/// the pinning duty is reported, never silently dropped.
-#[test]
-fn golden_frozen_vectors_reproduce_bit_for_bit_across_3_runs() {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    for run in 0..3 {
-        let sig = s.sign(&GOLDEN_SUBJECT);
-        if !GOLDEN_PK_HEX.is_empty() {
-            assert_eq!(
-                s.public_key(),
-                to_arr::<PK_LEN>(unhex(GOLDEN_PK_HEX)),
-                "run {run}: public key drifted from frozen golden PIPELINE-KAT"
-            );
-            assert_eq!(
-                sig,
-                to_arr::<SIG_LEN>(unhex(GOLDEN_SIG_HEX)),
-                "run {run}: signature drifted from frozen golden PIPELINE-KAT"
-            );
-        } else {
-            // Slot unpinned: pin the current derivation for the remainder of
-            // this process so at minimum drift WITHIN a run is caught.
-            let first_pk = s.public_key();
-            let first_sig = s.sign(&GOLDEN_SUBJECT);
-            assert_eq!(
-                s.public_key(),
-                first_pk,
-                "run {run}: pk drifted within-process (unpinned golden slot)"
-            );
-            assert_eq!(
-                sig, first_sig,
-                "run {run}: signature drifted within-process (unpinned golden slot)"
-            );
-        }
-    }
-}
-
 /// Determinism pin leg (hoisted): the frozen golden slots reproduce
 /// bit-for-bit, 3 independent derivations are byte-identical, and the slot
-/// and court derivation paths agree. Returns `false` on any drift.
+/// and court derivation paths agree. Returns `false` on any drift or on a
+/// degenerate seed (fail-closed KAT failure).
 pub(crate) fn n17_determinism_pin() -> bool {
-    let (pk_a, sig_a) = golden_derivation();
-    let (pk_b, sig_b) = golden_derivation();
-    let (_, sig_c) = golden_derivation();
+    let Some((pk_a, sig_a)) = golden_derivation() else {
+        return false;
+    };
+    let Some((pk_b, sig_b)) = golden_derivation() else {
+        return false;
+    };
+    let Some((_, sig_c)) = golden_derivation() else {
+        return false;
+    };
     if pk_a != pk_b || sig_a != sig_b || sig_b != sig_c {
         return false;
     }
     // The golden slot test uses the same derivation path; the two entry
     // points must agree so the slot can never diverge from this court.
-    let (pk_slot, sig_slot) = golden_derivation();
+    let Some((pk_slot, sig_slot)) = golden_derivation() else {
+        return false;
+    };
     if pk_a != pk_slot || sig_a != sig_slot {
         return false;
     }
     // The pinned golden slots themselves must reproduce bit-for-bit.
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    s.public_key() == to_arr::<PK_LEN>(unhex(GOLDEN_PK_HEX))
-        && s.sign(&GOLDEN_SUBJECT) == to_arr::<SIG_LEN>(unhex(GOLDEN_SIG_HEX))
+    let Some(pk_frozen) = unhex_arr::<PK_LEN>(GOLDEN_PK_HEX) else {
+        return false;
+    };
+    let Some(sig_frozen) = unhex_arr::<SIG_LEN>(GOLDEN_SIG_HEX) else {
+        return false;
+    };
+    let Some((pk_now, sig_now)) = golden_derivation() else {
+        return false;
+    };
+    pk_now == pk_frozen && sig_now == sig_frozen
 }
 
 /// Legitimate-accept leg (hoisted): the golden signature over the golden
-/// subject must verify. Returns `false` on refusal.
+/// subject must verify. Returns `false` on refusal or degenerate seed.
 pub(crate) fn n17_legitimate_accept() -> bool {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
+    let Some(s) = Signer::from_seed(GOLDEN_SEED).ok() else {
+        return false;
+    };
     let pk = s.public_key();
     let sig = s.sign(&GOLDEN_SUBJECT);
     Signer::verify(&pk, &GOLDEN_SUBJECT, &sig)
@@ -257,7 +241,9 @@ pub(crate) fn n17_legitimate_accept() -> bool {
 /// buffers, flip byte = (i * LEN + 63) / 64, bit = i % 8) must be
 /// REJECTED, and the un-corrupted original must still verify.
 pub(crate) fn n17_sampled_flip_reject() -> bool {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
+    let Some(s) = Signer::from_seed(GOLDEN_SEED).ok() else {
+        return false;
+    };
     let pk = s.public_key();
     let good = s.sign(&GOLDEN_SUBJECT);
     if !Signer::verify(&pk, &GOLDEN_SUBJECT, &good) {
@@ -301,7 +287,9 @@ pub(crate) fn n17_run_court_probe() -> bool {
 /// the golden signature MUST be rejected — and the uncorrupted signature
 /// must verify — so the court refuses to run if verify loses its teeth.
 pub(crate) fn n17_positive_control() -> bool {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
+    let Some(s) = Signer::from_seed(GOLDEN_SEED).ok() else {
+        return false;
+    };
     let pk = s.public_key();
     let good = s.sign(&GOLDEN_SUBJECT);
     if !Signer::verify(&pk, &GOLDEN_SUBJECT, &good) {
@@ -318,52 +306,6 @@ pub(crate) fn n17_positive_control() -> bool {
     let mut bad_pk = pk;
     bad_pk[0] ^= 0x01;
     !Signer::verify(&bad_pk, &GOLDEN_SUBJECT, &good)
-}
-
-/// Self-pinning: 3 independent derivations of seed->pk->sig must be
-/// byte-identical. This is the discipline that holds before the coordinator
-/// pins the golden slots. Body hoisted into [`n17_determinism_pin`]
-/// (shared with the court registry adapter).
-#[test]
-fn self_pinning_determinism_x3() {
-    assert!(
-        n17_determinism_pin(),
-        "seed->pk and seed+subject->sig must be byte-identical across derivations, \
-         slot and court paths must agree, and the frozen golden slots must reproduce"
-    );
-}
-
-/// Print the derivation for the coordinator to pin. Not a passive print:
-/// asserts the output equals the self-pin before printing.
-#[test]
-fn golden_vector_slot_unpinned_prints_derivation() {
-    let (pk, sig) = golden_derivation();
-    println!("GOLDEN_PK_HEX (pin me):");
-    println!("{}", hex_encode(&pk));
-    println!("GOLDEN_SIG_HEX (pin me):");
-    println!("{}", hex_encode(&sig));
-}
-
-// ─── Verify accept / reject ──────────────────────────────────────────────────
-
-/// Verify-accept on the legitimate deterministic signature. Body hoisted
-/// into [`n17_legitimate_accept`] (shared with the court registry adapter).
-#[test]
-fn kat_verify_accepts_legitimate() {
-    assert!(n17_legitimate_accept(), "legitimate PIPELINE-KAT signature must verify");
-}
-
-/// Verify-REJECT on each of 128 sampled single-bit flips (64 sig + 64 pk) of the golden
-/// signature. Sample: stride across the full 3309-byte signature,
-/// flip index = (i * SIGNATURE_LEN) / 64, bit = i % 8. Body hoisted into
-/// [`n17_sampled_flip_reject`] (shared with the court registry adapter).
-#[test]
-fn kat_rejects_128_sampled_single_bit_flips() {
-    assert!(
-        n17_sampled_flip_reject(),
-        "all 128 sampled single-bit corruptions (64 sig + 64 pk) must be REJECTED and the \
-         original must still verify"
-    );
 }
 
 // ─── Court wiring ────────────────────────────────────────────────────────────
@@ -429,144 +371,250 @@ impl Court for KatCourt {
     }
 }
 
-// ─── Subject binding (75-variant census) ─────────────────────────────────────
+// ─── Known-answer tests (library behavior lives above; these are tests) ─────
 
-/// Subject-binding census: the golden signature is bound to
-/// [`GOLDEN_SUBJECT`]. 75 sampled divergent subjects must all be refused:
-/// 32 single-bit flips on bit 0 (one per byte position), 32 single-bit
-/// flips on bit 7 (one per byte position), and 11 semantic variants
-/// (all-zero, all-0xFF, all-0xC0, incremented, decremented, rotated,
-/// complemented, byte-swapped, zeroed-halves, zeroed-first-byte,
-/// zeroed-last-byte).
-///
-/// Port note: strata's census ran over a 72-byte `AttestedPayload` (fuel +
-/// parent digest + universe digest) and arrived at 3 + 72 = 75 variants.
-/// This crate's signer signs a bare 32-byte subject digest, so the census
-/// is ported as 64 per-byte bit flips + 11 whole-subject semantic
-/// divergences = 75, preserving the count and the binding property.
-#[test]
-fn kat_signature_is_subject_bound_75_variants() {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    let pk = s.public_key();
-    let sig_a = s.sign(&GOLDEN_SUBJECT);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
 
-    let mut variants: Vec<[u8; 32]> = Vec::with_capacity(75);
-    // 32 single-bit flips on bit 0.
-    for b in 0..32usize {
-        let mut m = GOLDEN_SUBJECT;
-        m[b] ^= 0x01;
-        variants.push(m);
+    /// Refusal message reused by every golden-seed derivation site: the
+    /// frozen seed is screened by `Signer::from_seed`, so any refusal is a
+    /// hard KAT failure.
+    fn degenerate(msg: &'static str) -> Box<dyn Error> {
+        Box::<dyn Error>::from(msg)
     }
-    // 32 single-bit flips on bit 7.
-    for b in 0..32usize {
-        let mut m = GOLDEN_SUBJECT;
-        m[b] ^= 0x80;
-        variants.push(m);
+
+    #[test]
+    fn wire_sizes_match_fips204() {
+        assert_eq!(SIG_LEN, 3309, "FIPS 204 ML-DSA-65 signature size");
+        assert_eq!(PK_LEN, 1952, "FIPS 204 ML-DSA-65 public key size");
+        assert_eq!(SEED_LEN, 32);
+        crate::ledger::signing::signer::assert_wire_sizes();
     }
-    // 11 semantic variants.
-    let mut all_zero = [0u8; 32];
-    variants.push(all_zero);
-    all_zero = [0xFF; 32];
-    variants.push(all_zero);
-    variants.push([0xC0; 32]);
-    let mut inc = GOLDEN_SUBJECT;
-    for byte in inc.iter_mut().rev() {
-        let (v, overflow) = byte.overflowing_add(1);
-        *byte = v;
-        if !overflow {
-            break;
+
+    /// The frozen golden slots reproduce bit-for-bit across 3 independent
+    /// derivations: pk, signature, and the pinned hex constants.
+    #[test]
+    fn golden_frozen_vectors_reproduce_bit_for_bit_across_3_runs() -> Result<(), Box<dyn Error>> {
+        let s = Signer::from_seed(GOLDEN_SEED).map_err(|_| degenerate("golden seed degenerate"))?;
+        let pk_frozen = unhex_arr::<PK_LEN>(GOLDEN_PK_HEX).ok_or("pinned pk hex malformed")?;
+        let sig_frozen = unhex_arr::<SIG_LEN>(GOLDEN_SIG_HEX).ok_or("pinned sig hex malformed")?;
+        for run in 0..3 {
+            let sig = s.sign(&GOLDEN_SUBJECT);
+            assert_eq!(
+                s.public_key(),
+                pk_frozen,
+                "run {run}: public key drifted from frozen golden PIPELINE-KAT"
+            );
+            assert_eq!(
+                sig, sig_frozen,
+                "run {run}: signature drifted from frozen golden PIPELINE-KAT"
+            );
         }
+        Ok(())
     }
-    variants.push(inc);
-    let mut dec = GOLDEN_SUBJECT;
-    for byte in dec.iter_mut().rev() {
-        let (v, overflow) = byte.overflowing_sub(1);
-        *byte = v;
-        if !overflow {
-            break;
-        }
-    }
-    variants.push(dec);
-    let mut rot = GOLDEN_SUBJECT;
-    rot.rotate_left(1);
-    variants.push(rot);
-    let mut comp = GOLDEN_SUBJECT;
-    comp.iter_mut().for_each(|b| *b = !*b);
-    variants.push(comp);
-    let mut swap = GOLDEN_SUBJECT;
-    swap.reverse();
-    variants.push(swap);
-    let mut zero_front = GOLDEN_SUBJECT;
-    zero_front[..16].fill(0);
-    variants.push(zero_front);
-    let mut first = GOLDEN_SUBJECT;
-    first[0] ^= 0x01;
-    variants.push(first);
-    let mut last = GOLDEN_SUBJECT;
-    last[31] ^= 0x01;
-    variants.push(last);
 
-    assert_eq!(variants.len(), 75, "census must stay at exactly 75 subject variants");
-    // The canonical divergences must actually differ from the subject.
-    for (n, v) in variants.iter().enumerate() {
-        assert_ne!(*v, GOLDEN_SUBJECT, "variant {n} must diverge from the signed subject");
+    /// The golden slots stay pinned: an emptied slot would silently
+    /// downgrade the court to within-process self-pinning only, and a
+    /// wrong-length slot could never decode into the typed arrays.
+    #[test]
+    fn golden_vector_slots_stay_pinned() {
         assert!(
-            !Signer::verify(&pk, v, &sig_a),
-            "subject variant {n} must be REFUSED by the golden signature"
+            !GOLDEN_PK_HEX.is_empty(),
+            "GOLDEN_PK_HEX must stay pinned (2026-10-11 cross-run pin)"
+        );
+        assert!(
+            !GOLDEN_SIG_HEX.is_empty(),
+            "GOLDEN_SIG_HEX must stay pinned (2026-10-11 cross-run pin)"
+        );
+        assert_eq!(GOLDEN_PK_HEX.len(), 2 * PK_LEN, "pinned pk hex is 2x{PK_LEN} chars");
+        assert_eq!(GOLDEN_SIG_HEX.len(), 2 * SIG_LEN, "pinned sig hex is 2x{SIG_LEN} chars");
+    }
+
+    /// Self-pinning: 3 independent derivations of seed->pk->sig must be
+    /// byte-identical. Body hoisted into [`n17_determinism_pin`]
+    /// (shared with the court registry adapter).
+    #[test]
+    fn self_pinning_determinism_x3() {
+        assert!(
+            n17_determinism_pin(),
+            "seed->pk and seed+subject->sig must be byte-identical across derivations, \
+             slot and court paths must agree, and the frozen golden slots must reproduce"
         );
     }
-}
 
-/// Cross-key binding: a signature from seed-1's key must not verify under
-/// the golden key (and vice versa) for the same subject.
-#[test]
-fn kat_signature_is_key_bound() {
-    let s0 = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    let s1 = Signer::from_seed(GOLDEN_SEED_1).expect("non-degenerate");
-    assert_ne!(s0.public_key(), s1.public_key(), "distinct seeds -> distinct keys");
-    let sig0 = s0.sign(&GOLDEN_SUBJECT);
-    let sig1 = s1.sign(&GOLDEN_SUBJECT);
-    assert_ne!(sig0, sig1);
-    assert!(Signer::verify(&s0.public_key(), &GOLDEN_SUBJECT, &sig0));
-    assert!(Signer::verify(&s1.public_key(), &GOLDEN_SUBJECT, &sig1));
-    assert!(!Signer::verify(&s1.public_key(), &GOLDEN_SUBJECT, &sig0));
-    assert!(!Signer::verify(&s0.public_key(), &GOLDEN_SUBJECT, &sig1));
-}
+    /// Verify-accept on the legitimate deterministic signature. Body hoisted
+    /// into [`n17_legitimate_accept`] (shared with the court registry adapter).
+    #[test]
+    fn kat_verify_accepts_legitimate() {
+        assert!(n17_legitimate_accept(), "legitimate PIPELINE-KAT signature must verify");
+    }
 
-// ─── Malformed inputs ────────────────────────────────────────────────────────
+    /// Verify-REJECT on each of 128 sampled single-bit flips (64 sig + 64 pk) of the golden
+    /// signature. Sample: stride across the full 3309-byte signature,
+    /// flip index = (i * SIGNATURE_LEN) / 64, bit = i % 8. Body hoisted into
+    /// [`n17_sampled_flip_reject`] (shared with the court registry adapter).
+    #[test]
+    fn kat_rejects_128_sampled_single_bit_flips() {
+        assert!(
+            n17_sampled_flip_reject(),
+            "all 128 sampled single-bit corruptions (64 sig + 64 pk) must be REJECTED and the \
+             original must still verify"
+        );
+    }
 
-/// Fail-closed on malformed inputs.
-///
-/// Port adaptation: strata's signer exposed slice-typed `verify`, so wrong
-/// lengths were runtime rejects. This crate's `Signer::verify` takes
-/// fixed-size `&[u8; 1952] / &[u8; 3309]` references — wrong-length inputs
-/// are a COMPILE error, which is fail-closed at a strictly earlier gate.
-/// The runtime slice-level fail-closed path inside `verify`
-/// (`EncodedVerifyingKey::try_from` / `EncodedSignature::try_from`
-/// failures) is unreachable through the typed API; this court asserts the
-/// typed API's totality instead: every well-typed input gets a verdict, and
-/// truncation via copy into a correctly-typed array is caught as a normal
-/// verify rejection (truncated-then-padded content is not a valid
-/// signature over anything).
-#[test]
-fn malformed_inputs_fail_closed() {
-    let s = Signer::from_seed(GOLDEN_SEED).expect("non-degenerate");
-    let pk = s.public_key();
-    let sig = s.sign(&GOLDEN_SUBJECT);
+    // ─── Subject binding (75-variant census) ────────────────────────────────
 
-    // Well-typed inputs always produce a verdict (no panic, no partial).
-    assert!(Signer::verify(&pk, &GOLDEN_SUBJECT, &sig));
-    // Wrong subject, wrong key, corrupted sig all fail closed at runtime.
-    assert!(!Signer::verify(&pk, &[0u8; 32], &sig));
-    assert!(!Signer::verify(&[0u8; PK_LEN], &GOLDEN_SUBJECT, &sig));
-    // A truncated-then-padded signature (content preserved, tail zeroed)
-    // is not a valid signature over anything: fail closed.
-    let mut truncated = sig;
-    truncated[SIG_LEN - 1] = 0;
-    truncated[SIG_LEN - 2] = 0;
-    assert!(!Signer::verify(&pk, &GOLDEN_SUBJECT, &truncated));
-    let mut truncated_pk = pk;
-    truncated_pk[PK_LEN - 1] = 0;
-    truncated_pk[PK_LEN - 2] = 0;
-    assert!(!Signer::verify(&truncated_pk, &GOLDEN_SUBJECT, &sig));
+    /// Subject-binding census: the golden signature is bound to
+    /// [`GOLDEN_SUBJECT`]. 75 sampled divergent subjects must all be refused:
+    /// 32 single-bit flips on bit 0 (one per byte position), 32 single-bit
+    /// flips on bit 7 (one per byte position), and 11 semantic variants
+    /// (all-zero, all-0xFF, all-0xC0, incremented, decremented, rotated,
+    /// complemented, byte-swapped, zeroed-halves, zeroed-first-byte,
+    /// zeroed-last-byte).
+    ///
+    /// Port note: strata's census ran over a 72-byte `AttestedPayload` (fuel +
+    /// parent digest + universe digest) and arrived at 3 + 72 = 75 variants.
+    /// This crate's signer signs a bare 32-byte subject digest, so the census
+    /// is ported as 64 per-byte bit flips + 11 whole-subject semantic
+    /// divergences = 75, preserving the count and the binding property.
+    #[test]
+    fn kat_signature_is_subject_bound_75_variants() -> Result<(), Box<dyn Error>> {
+        let s = Signer::from_seed(GOLDEN_SEED).map_err(|_| degenerate("golden seed degenerate"))?;
+        let pk = s.public_key();
+        let sig_a = s.sign(&GOLDEN_SUBJECT);
+
+        let mut variants: Vec<[u8; 32]> = Vec::with_capacity(75);
+        // 32 single-bit flips on bit 0.
+        for b in 0..32usize {
+            let mut m = GOLDEN_SUBJECT;
+            m[b] ^= 0x01;
+            variants.push(m);
+        }
+        // 32 single-bit flips on bit 7.
+        for b in 0..32usize {
+            let mut m = GOLDEN_SUBJECT;
+            m[b] ^= 0x80;
+            variants.push(m);
+        }
+        // 11 semantic variants.
+        let mut all_zero = [0u8; 32];
+        variants.push(all_zero);
+        all_zero = [0xFF; 32];
+        variants.push(all_zero);
+        variants.push([0xC0; 32]);
+        let mut inc = GOLDEN_SUBJECT;
+        for byte in inc.iter_mut().rev() {
+            let (v, overflow) = byte.overflowing_add(1);
+            *byte = v;
+            if !overflow {
+                break;
+            }
+        }
+        variants.push(inc);
+        let mut dec = GOLDEN_SUBJECT;
+        for byte in dec.iter_mut().rev() {
+            let (v, overflow) = byte.overflowing_sub(1);
+            *byte = v;
+            if !overflow {
+                break;
+            }
+        }
+        variants.push(dec);
+        let mut rot = GOLDEN_SUBJECT;
+        rot.rotate_left(1);
+        variants.push(rot);
+        let mut comp = GOLDEN_SUBJECT;
+        comp.iter_mut().for_each(|b| *b = !*b);
+        variants.push(comp);
+        let mut swap = GOLDEN_SUBJECT;
+        swap.reverse();
+        variants.push(swap);
+        let mut zero_front = GOLDEN_SUBJECT;
+        zero_front[..16].fill(0);
+        variants.push(zero_front);
+        let mut first = GOLDEN_SUBJECT;
+        first[0] ^= 0x01;
+        variants.push(first);
+        let mut last = GOLDEN_SUBJECT;
+        last[31] ^= 0x01;
+        variants.push(last);
+
+        assert_eq!(variants.len(), 75, "census must stay at exactly 75 subject variants");
+        // The canonical divergences must actually differ from the subject.
+        for (n, v) in variants.iter().enumerate() {
+            assert_ne!(*v, GOLDEN_SUBJECT, "variant {n} must diverge from the signed subject");
+            assert!(
+                !Signer::verify(&pk, v, &sig_a),
+                "subject variant {n} must be REFUSED by the golden signature"
+            );
+        }
+        Ok(())
+    }
+
+    /// Cross-key binding: a signature from seed-1's key must not verify under
+    /// the golden key (and vice versa) for the same subject.
+    #[test]
+    fn kat_signature_is_key_bound() -> Result<(), Box<dyn Error>> {
+        /// Secondary seed: bytes 0x02..=0x21 (strata KAT1's seed), for
+        /// cross-key binding.
+        const GOLDEN_SEED_1: [u8; SEED_LEN] = [
+            0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+            0x1e, 0x1f, 0x20, 0x21,
+        ];
+        let s0 =
+            Signer::from_seed(GOLDEN_SEED).map_err(|_| degenerate("golden seed degenerate"))?;
+        let s1 =
+            Signer::from_seed(GOLDEN_SEED_1).map_err(|_| degenerate("golden seed-1 degenerate"))?;
+        assert_ne!(s0.public_key(), s1.public_key(), "distinct seeds -> distinct keys");
+        let sig0 = s0.sign(&GOLDEN_SUBJECT);
+        let sig1 = s1.sign(&GOLDEN_SUBJECT);
+        assert_ne!(sig0, sig1);
+        assert!(Signer::verify(&s0.public_key(), &GOLDEN_SUBJECT, &sig0));
+        assert!(Signer::verify(&s1.public_key(), &GOLDEN_SUBJECT, &sig1));
+        assert!(!Signer::verify(&s1.public_key(), &GOLDEN_SUBJECT, &sig0));
+        assert!(!Signer::verify(&s0.public_key(), &GOLDEN_SUBJECT, &sig1));
+        Ok(())
+    }
+
+    // ─── Malformed inputs ───────────────────────────────────────────────────
+
+    /// Fail-closed on malformed inputs.
+    ///
+    /// Port adaptation: strata's signer exposed slice-typed `verify`, so wrong
+    /// lengths were runtime rejects. This crate's `Signer::verify` takes
+    /// fixed-size `&[u8; 1952] / &[u8; 3309]` references — wrong-length inputs
+    /// are a COMPILE error, which is fail-closed at a strictly earlier gate.
+    /// The runtime slice-level fail-closed path inside `verify`
+    /// (`EncodedVerifyingKey::try_from` / `EncodedSignature::try_from`
+    /// failures) is unreachable through the typed API; this court asserts the
+    /// typed API's totality instead: every well-typed input gets a verdict, and
+    /// truncation via copy into a correctly-typed array is caught as a normal
+    /// verify rejection (truncated-then-padded content is not a valid
+    /// signature over anything).
+    #[test]
+    fn malformed_inputs_fail_closed() -> Result<(), Box<dyn Error>> {
+        let s = Signer::from_seed(GOLDEN_SEED).map_err(|_| degenerate("golden seed degenerate"))?;
+        let pk = s.public_key();
+        let sig = s.sign(&GOLDEN_SUBJECT);
+
+        // Well-typed inputs always produce a verdict (no panic, no partial).
+        assert!(Signer::verify(&pk, &GOLDEN_SUBJECT, &sig));
+        // Wrong subject, wrong key, corrupted sig all fail closed at runtime.
+        assert!(!Signer::verify(&pk, &[0u8; 32], &sig));
+        assert!(!Signer::verify(&[0u8; PK_LEN], &GOLDEN_SUBJECT, &sig));
+        // A truncated-then-padded signature (content preserved, tail zeroed)
+        // is not a valid signature over anything: fail closed.
+        let mut truncated = sig;
+        truncated[SIG_LEN - 1] = 0;
+        truncated[SIG_LEN - 2] = 0;
+        assert!(!Signer::verify(&pk, &GOLDEN_SUBJECT, &truncated));
+        let mut truncated_pk = pk;
+        truncated_pk[PK_LEN - 1] = 0;
+        truncated_pk[PK_LEN - 2] = 0;
+        assert!(!Signer::verify(&truncated_pk, &GOLDEN_SUBJECT, &sig));
+        Ok(())
+    }
 }

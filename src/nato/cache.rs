@@ -230,7 +230,9 @@ fn timed_chain(n_transitions: u64) -> (f64, f64, Vec<u64>) {
     let _ = (PN0, OCEL0);
     let mut max_ns: f64 = 0.0;
     let mut sum_ns: f64 = 0.0;
-    let mut seq = Vec::with_capacity(n_transitions as usize);
+    // Capacity hint capped so an adversarial `n_transitions` cannot abort on
+    // allocation overflow; the Vec still grows to the real length.
+    let mut seq = Vec::with_capacity(usize::try_from(n_transitions).unwrap_or(0).min(1 << 24));
     for _ in 0..n_transitions {
         let t0 = Instant::now();
         let r = step(PN0, OCEL0);
@@ -246,13 +248,18 @@ fn timed_chain(n_transitions: u64) -> (f64, f64, Vec<u64>) {
         // (see `PN0` doc): a fixed transition word reaches its marking
         // fixpoint, which the kernel refuses by design.
     }
-    (max_ns, sum_ns / n_transitions as f64, seq)
+    // n == 0 would be 0.0 / 0.0 = NaN; report a 0.0 mean for an empty run.
+    let mean_ns = if n_transitions == 0 { 0.0 } else { sum_ns / n_transitions as f64 };
+    (max_ns, mean_ns, seq)
 }
 
 /// One eviction-storm thread: LCG-strided writes over a 2x-L2 buffer
 /// (Knuth LCG over 2^64: full period, stride covers every cache set).
 fn storm_thread(buf: &mut [u64], stop: &AtomicBool) {
     let n = buf.len();
+    if n == 0 {
+        return; // nothing to stream; `% n` below would divide by zero
+    }
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15 ^ (buf.as_ptr() as u64);
     loop {
         for _ in 0..(n / 64).max(1) {
@@ -274,6 +281,13 @@ fn storm_thread(buf: &mut [u64], stop: &AtomicBool) {
 /// result; storm threads stop via the flag within 64 touches of the
 /// sequencer finishing).
 fn run_pass(cfg: StormConfig) -> Result<PassMeasurement, CacheCourtError> {
+    let l2 = l2_cache_size_bytes();
+    let buf_words = usize::try_from(l2 / 8)
+        .ok()
+        .and_then(|w| w.checked_mul(cfg.buf_l2_multiplier))
+        .filter(|&w| w > 0)
+        .ok_or(CacheCourtError::CacheSizeProbeUnavailable)?;
+
     // --- Idle reference (identical instrumentation, no storm threads) ---
     let (max_idle_ns, mean_idle_ns, idle_seq) = timed_chain(cfg.transitions);
     let checksum_idle_ref = PassMeasurement::checksum(&idle_seq);
@@ -281,21 +295,28 @@ fn run_pass(cfg: StormConfig) -> Result<PassMeasurement, CacheCourtError> {
     // --- Storm run ---
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
-    let l2 = l2_cache_size_bytes();
-    if l2 == 0 {
-        return Err(CacheCourtError::CacheSizeProbeUnavailable);
-    }
-    let buf_words = (l2 as usize / 8) * cfg.buf_l2_multiplier;
     std::thread::scope(|s| {
         for _ in 0..cfg.storm_threads {
-            let buf: &'static mut [u64] = vec![0u64; buf_words].leak();
             let stop = Arc::clone(&stop);
-            s.spawn(move || storm_thread(buf, &stop));
+            // Buffer is owned by the storm thread and freed when it exits
+            // (previously leaked per run).
+            s.spawn(move || {
+                let mut buf = vec![0u64; buf_words];
+                storm_thread(&mut buf, &stop);
+            });
         }
         let stop_seq = Arc::clone(&stop);
         s.spawn(move || {
+            // Stop the storm even if the sequencer panics, so the scope join
+            // can never hang on storm threads that never see the flag.
+            struct StopOnDrop(Arc<AtomicBool>);
+            impl Drop for StopOnDrop {
+                fn drop(&mut self) {
+                    stop_storm_done(&self.0);
+                }
+            }
+            let _guard = StopOnDrop(stop_seq);
             let (max_ns, mean_ns, seq) = timed_chain(cfg.transitions);
-            stop_storm_done(&stop_seq);
             let _ = tx.send((max_ns, mean_ns, seq));
         });
         // Sequencer done; scope joins storm threads after they observe stop.
@@ -377,8 +398,11 @@ pub(crate) fn n07_conservation_holds(p: &PassMeasurement) -> bool {
 /// channels (order-sensitive checksum + per-index identity).
 fn timed_chain_with_midrun_corruption(n_transitions: u64, flip_index: u64) -> Vec<u64> {
     let (_, _, mut seq) = timed_chain(n_transitions);
-    let i = (flip_index as usize).min(seq.len() - 1);
-    seq[i] ^= 0x8000_0000_0000_0001;
+    let last = seq.len().saturating_sub(1);
+    let i = usize::try_from(flip_index).unwrap_or(last).min(last);
+    if let Some(w) = seq.get_mut(i) {
+        *w ^= 0x8000_0000_0000_0001;
+    }
     seq
 }
 

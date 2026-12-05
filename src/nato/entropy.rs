@@ -157,9 +157,8 @@ fn replica_refusal_matches_signer_hashed_cause_pattern() {
         out.copy_from_slice(&d);
         out
     };
-    let SealError::EntropyRefused(digest) = entropy_seam(33).err().expect("33 is off-contract")
-    else {
-        panic!("off-contract length must refuse");
+    let Err(SealError::EntropyRefused(digest)) = entropy_seam(33) else {
+        panic!("off-contract length (33) must refuse with EntropyRefused");
     };
     assert_eq!(
         digest.0, expected,
@@ -347,7 +346,19 @@ impl EntropyCourt {
 /// packaged as a [`CourtOutcome`]. Panics (trial assertions) are the Fail
 /// path's evidence; a clean return is Pass.
 pub(crate) fn entropy_run_court_probe() -> CourtOutcome {
-    let refusals = entropy_injected_trials_probe();
+    // The trial probe asserts internally; a violated law must surface as a
+    // typed Fail verdict, not unwind through the court harness.
+    let Ok(refusals) = std::panic::catch_unwind(entropy_injected_trials_probe) else {
+        return CourtOutcome {
+            verdict: Verdict::Fail,
+            metrics: vec![("injected_trials", MetricValue::U64(INJECTED_TRIALS as u64))],
+            scoping: ScopingRecord::partial(
+                "entropy-starvation refusal behavior at the ledger signer's entropy seam",
+                "injected-failure trials aborted: an off-contract seed did not refuse typed",
+                "no verdict beyond the failed trial; OS entropy quality NOT proven",
+            ),
+        };
+    };
     let seam_ok = entropy_seam(SEED_LEN).is_ok();
     let mut off_contract_refusals = 0usize;
     for len in [0usize, 1, 8, 16, 31, 33, 48, 64, 256] {

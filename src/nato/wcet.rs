@@ -381,7 +381,8 @@ fn calibrate_ns_per_cycle() -> f64 {
         samples.push(dt / CALIB_CHAIN as f64);
     }
     samples.sort_by(f64::total_cmp);
-    samples[CALIB_BATCHES / 2]
+    // NaN fails the 0.1-5.0 plausibility gate downstream (never a panic).
+    samples.get(CALIB_BATCHES / 2).copied().unwrap_or(f64::NAN)
 }
 
 /// Adversarial worst-case input corpus: maximal-popcount fields, full-width
@@ -402,12 +403,16 @@ fn worst_corpus() -> Vec<(u64, u64, u64)> {
 /// the sample unit. Returns (max over uncorrupted batches, corrupted frac).
 fn time_kernel(corpus: &[(u64, u64, u64)], kernel: impl Fn(u64, u64, u64) -> u64) -> (f64, f64) {
     let n = corpus.len() as u64;
+    if n == 0 {
+        // Empty corpus measures nothing: fail closed (fully corrupted).
+        return (0.0, 1.0);
+    }
     let mut samples: Vec<f64> = Vec::with_capacity(SAMPLES);
     let mut i = 0u64;
     for _ in 0..SAMPLES {
         let t0 = Instant::now();
         for k in 0..BATCH {
-            let (pn, ocel, mask) = corpus[((i + k) % n) as usize];
+            let (pn, ocel, mask) = corpus[(i.wrapping_add(k) % n) as usize];
             black_box(kernel(pn, ocel, mask));
         }
         samples.push(t0.elapsed().as_secs_f64() * 1e9 / BATCH as f64);
@@ -421,7 +426,10 @@ fn time_kernel(corpus: &[(u64, u64, u64)], kernel: impl Fn(u64, u64, u64) -> u64
 /// silently dropped. Returns (max over uncorrupted batches, corrupted frac).
 fn summarize(mut samples: Vec<f64>) -> (f64, f64) {
     samples.sort_by(f64::total_cmp);
-    let median = samples[samples.len() / 2];
+    // Empty sample set: fail closed (all-corrupted) rather than index-panic.
+    let Some(median) = samples.get(samples.len() / 2).copied() else {
+        return (0.0, 1.0);
+    };
     let thresh = median * CORRUPTION_FACTOR;
     let corrupted = samples.iter().filter(|s| **s > thresh).count();
     let frac = corrupted as f64 / samples.len() as f64;
@@ -501,46 +509,59 @@ fn n13_static_instruction_count_table_is_published_and_self_consistent() {
 
 /// Hoisted body of [`n13_hot_path_body_audit_zero_branch_and_heap_tokens`]
 /// (also the body-audit leg of the N13 court adapter's `run`). Panics on any
-/// violation; returns the extracted branch/heap token-hit counts (always 0
-/// on the real kernel) for the adapter's metrics.
-pub(crate) fn wcet_body_audit_probe() -> (usize, usize) {
+/// violation as a typed [`WcetAuditError`] (never panics); returns the
+/// extracted branch/heap token-hit counts (always 0 on the real kernel) for
+/// the adapter's metrics.
+pub(crate) fn wcet_body_audit_probe() -> Result<(usize, usize), WcetAuditError> {
     let stripped = strip_comments(PN64_SRC);
-    let body = extract_fn_body(&stripped, "step_branchless")
-        .expect("N13 audit: step_branchless body not found in embedded pn64.rs — source moved, audit is vacuous");
-    assert!(
-        body.contains("wrapping_neg"),
-        "N13 audit: extracted body does not look like the branchless kernel — extraction is desynced"
-    );
-
-    let mut branch_hits: Vec<&str> = Vec::new();
-    for tok in BRANCH_TOKENS {
-        if contains_word(&body, tok) {
-            branch_hits.push(tok);
-        }
+    let Some(body) = extract_fn_body(&stripped, "step_branchless") else {
+        return Err(WcetAuditError::Refused(
+            "N13 audit: step_branchless body not found in embedded pn64.rs — source moved, audit is vacuous"
+                .to_string(),
+        ));
+    };
+    if !body.contains("wrapping_neg") {
+        return Err(WcetAuditError::Refused(
+            "N13 audit: extracted body does not look like the branchless kernel — extraction is desynced"
+                .to_string(),
+        ));
     }
-    assert!(
-        branch_hits.is_empty(),
-        "N13 FAIL: branch tokens {branch_hits:?} in step_branchless body — kernel is not branch-free at source level"
-    );
 
-    let mut heap_hits: Vec<&str> = Vec::new();
-    for tok in HEAP_TOKENS {
-        if body.contains(tok) {
-            heap_hits.push(tok);
-        }
+    let branch_hits: Vec<&str> =
+        BRANCH_TOKENS.iter().copied().filter(|tok| contains_word(&body, tok)).collect();
+    if !branch_hits.is_empty() {
+        return Err(WcetAuditError::Failed(format!(
+            "N13 FAIL: branch tokens {branch_hits:?} in step_branchless body — kernel is not branch-free at source level"
+        )));
     }
-    assert!(
-        heap_hits.is_empty(),
-        "N13 FAIL: heap tokens {heap_hits:?} in step_branchless body — kernel allocates on the hot path"
-    );
-    (branch_hits.len(), heap_hits.len())
+
+    let heap_hits: Vec<&str> =
+        HEAP_TOKENS.iter().copied().filter(|tok| body.contains(tok)).collect();
+    if !heap_hits.is_empty() {
+        return Err(WcetAuditError::Failed(format!(
+            "N13 FAIL: heap tokens {heap_hits:?} in step_branchless body — kernel allocates on the hot path"
+        )));
+    }
+    Ok((branch_hits.len(), heap_hits.len()))
+}
+
+/// Typed failure of the N13 body audit. `Refused` = the audit could not
+/// evaluate the kernel (vacuous); `Failed` = the kernel violates the law.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WcetAuditError {
+    /// Audit could not run against the kernel source.
+    Refused(String),
+    /// Kernel source violates the branch-free / heap-free law.
+    Failed(String),
 }
 
 #[test]
 fn n13_hot_path_body_audit_zero_branch_and_heap_tokens() {
-    let (branch_hits, heap_hits) = wcet_body_audit_probe();
-    assert_eq!(branch_hits, 0, "branch token hits must be zero");
-    assert_eq!(heap_hits, 0, "heap token hits must be zero");
+    assert_eq!(
+        wcet_body_audit_probe(),
+        Ok((0, 0)),
+        "branch and heap token hits must be zero and the audit must evaluate"
+    );
 }
 
 #[test]
@@ -824,9 +845,47 @@ impl WcetCourt {
 /// [`CourtOutcome`]. Panics (leg assertions) are the Fail path's evidence;
 /// a clean return is Pass.
 pub(crate) fn wcet_run_court_probe() -> CourtOutcome {
-    wcet_static_table_probe();
-    let (branch_hits, heap_hits) = wcet_body_audit_probe();
-    let corpus_len = wcet_semantics_probe();
+    // Leg assertions panic on violation; surface that as a typed Fail verdict
+    // instead of unwinding through the court registry.
+    let legs = std::panic::catch_unwind(|| {
+        wcet_static_table_probe();
+        wcet_semantics_probe()
+    });
+    let Ok(corpus_len) = legs else {
+        return CourtOutcome {
+            verdict: Verdict::Fail,
+            metrics: Vec::new(),
+            scoping: ScopingRecord::partial(
+                "N13 static table + semantics legs of the PN64 step_branchless kernel",
+                "none: a leg assertion fired",
+                "static table or kernel-semantics pin violated (see panic message)",
+            ),
+        };
+    };
+    let (branch_hits, heap_hits) = match wcet_body_audit_probe() {
+        Ok(hits) => hits,
+        Err(e) => {
+            let (verdict, detail) = match e {
+                WcetAuditError::Refused(_) => (
+                    Verdict::Refused,
+                    "body audit refused: step_branchless source not extractable (vacuous audit)",
+                ),
+                WcetAuditError::Failed(_) => (
+                    Verdict::Fail,
+                    "body audit failed: branch or heap token in step_branchless body",
+                ),
+            };
+            return CourtOutcome {
+                verdict,
+                metrics: Vec::new(),
+                scoping: ScopingRecord::partial(
+                    "N13 body audit of the PN64 step_branchless kernel",
+                    "static table leg only; body audit did not complete",
+                    detail,
+                ),
+            };
+        }
+    };
     CourtOutcome {
         verdict: Verdict::Pass,
         metrics: vec![

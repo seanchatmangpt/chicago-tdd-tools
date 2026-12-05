@@ -49,10 +49,8 @@
 //! invariant predicate) and `maskless_advance` (drops the token predicate)
 //! MUST classify SDC, proving the court non-vacuous.
 
-// Lint-scope note: NATO court-harness and ledger wire-format modules use
-// domain literals, metric casts, and court-assertion panics by design; the
-// style-class lints below are allowed at module scope with this
-// justification rather than 300+ inline permits.
+// Lint-scope note: NATO court-harness modules use domain literals and metric
+// casts by design; unwrap/expect/panic remain denied at crate root.
 #![allow(
     clippy::doc_markdown,
     clippy::must_use_candidate,
@@ -67,9 +65,6 @@
     clippy::doc_lazy_continuation,
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
     clippy::explicit_iter_loop,
     clippy::unusual_byte_groupings,
     clippy::unreadable_literal,
@@ -130,6 +125,10 @@ impl Lcg {
         // High bits of an LCG have full-period quality; low bits cycle with
         // period 2^k (bit 0 alternates — a naive `% n` never selected the
         // second word in the donor's trial runs). Sample high bits instead.
+        // `n == 0` has nothing to sample: return 0 rather than divide by zero.
+        if n == 0 {
+            return 0;
+        }
         (self.next() >> 32) % n
     }
 }
@@ -270,9 +269,9 @@ fn field_of(target: usize, bit: u64) -> usize {
 
 /// Shared N09 driver; `n` is the flip budget. LCG seed is the donor seed at
 /// BOTH tiers, so the full run's prefix is the fast run (full subsumes fast).
-/// Returns `(refused, lawful_dead, sdc)` after the reconciliation laws hold
-/// (the asserts inside are the court's verdict law: any violation panics).
-fn run_n09(n: u64) -> (u64, u64, u64) {
+/// Returns `Ok((refused, lawful_dead, sdc))` when the reconciliation laws hold,
+/// or `Err(reason)` if any invariant fails (zero panic paths).
+fn run_n09(n: u64) -> Result<(u64, u64, u64), &'static str> {
     let mut rng = Lcg(0x4E413039_0000_0001); // "NA09"
 
     let mut refused: u64 = 0;
@@ -284,7 +283,9 @@ fn run_n09(n: u64) -> (u64, u64, u64) {
     let mut per_field = [0u64; 10];
 
     let baseline_next = advance(PN_BASE, OCEL_BASE, INVARIANT_MASK);
-    assert_ne!(baseline_next, PN_BASE, "baseline fixture must be a lawful firing");
+    if baseline_next == PN_BASE {
+        return Err("baseline fixture must be a lawful firing");
+    }
 
     for _ in 0..n {
         let target = rng.below(2) as usize; // 0 = PN64 word, 1 = OCEL64 word
@@ -316,37 +317,38 @@ fn run_n09(n: u64) -> (u64, u64, u64) {
     }
 
     // Exactly-one-class reconciliation law.
-    assert_eq!(refused + lawful_dead + sdc, n, "every fault must land in exactly one class");
-    assert_eq!(
-        lawful_dead,
-        dead_equivalent + lawful_different,
-        "LAWFUL-DEAD sub-classes must reconcile"
-    );
+    if refused + lawful_dead + sdc != n {
+        return Err("every fault must land in exactly one class");
+    }
+    if lawful_dead != dead_equivalent + lawful_different {
+        return Err("LAWFUL-DEAD sub-classes must reconcile");
+    }
     // THE invariant: zero silent data corruption over the full run.
-    assert_eq!(sdc, 0, "SDC must be 0.000% — silent corruption detected");
+    if sdc != 0 {
+        return Err("SDC must be 0.000% — silent corruption detected");
+    }
     // Fail-closed must actually fire for a meaningful share of faults.
-    assert!(refused > 0, "court is vacuous if no fault was ever refused");
-    (refused, lawful_dead, sdc)
+    if refused == 0 {
+        return Err("court is vacuous if no fault was ever refused");
+    }
+    Ok((refused, lawful_dead, sdc))
 }
 
-/// Hoisted N09 fast-tier court probe (previously the body of
-/// `n09_seu_single_bit_zero_sdc_fast`): the fast census plus its
-/// reconciliation, zero-SDC and fail-closed laws. Returns
-/// `(refused, lawful_dead, sdc)`; panics (verdict Fail-equivalent) on any
-/// violated law.
-pub(crate) fn n09_run_court_probe() -> (u64, u64, u64) {
+/// Hoisted N09 fast-tier court probe: the fast census plus its
+/// reconciliation, zero-SDC and fail-closed laws.
+pub(crate) fn n09_run_court_probe() -> Result<(u64, u64, u64), &'static str> {
     run_n09(FAST_N)
 }
 
 #[test]
 fn n09_seu_single_bit_zero_sdc_fast() {
-    n09_run_court_probe();
+    assert!(n09_run_court_probe().is_ok());
 }
 
 #[test]
 #[ignore = "nato-tier3"]
 fn n09_seu_single_bit_zero_sdc_full() {
-    run_n09(N09_FULL_N);
+    assert!(run_n09(N09_FULL_N).is_ok());
 }
 
 // --- N10: double-bit-fault census -----------------------------------------
@@ -367,9 +369,13 @@ const N10_FAST_RANDOM_N: u64 = 7_920; // total = 10,000
 ///    enumerated at BOTH tiers.
 /// 3. RANDOMIZED NON-ADJACENT: two distinct non-adjacent bits, LCG-driven,
 ///    filling the budget; same seed at both tiers so full subsumes fast.
-/// Returns `(refused, lawful_dead, sdc)` after the reconciliation laws hold
-/// (the asserts inside are the court's verdict law: any violation panics).
-fn run_n10(adj_reps: u64, bypass_reps: u64, random_n: u64) -> (u64, u64, u64) {
+/// Returns `Ok((refused, lawful_dead, sdc))` after the reconciliation laws hold,
+/// or `Err(reason)` if any invariant fails (zero panic paths).
+fn run_n10(
+    adj_reps: u64,
+    bypass_reps: u64,
+    random_n: u64,
+) -> Result<(u64, u64, u64), &'static str> {
     let total = adj_reps * 112 + bypass_reps * 16 + random_n;
     let mut rng = Lcg(0x4E413130_0000_0001); // "NA10"
 
@@ -384,7 +390,9 @@ fn run_n10(adj_reps: u64, bypass_reps: u64, random_n: u64) -> (u64, u64, u64) {
     let mut _bypass_admitted: u64 = 0;
 
     let baseline_next = advance(PN_BASE, OCEL_BASE, INVARIANT_MASK);
-    assert_ne!(baseline_next, PN_BASE, "baseline fixture must be a lawful firing");
+    if baseline_next == PN_BASE {
+        return Err("baseline fixture must be a lawful firing");
+    }
 
     // Class 1: exhaustive adjacent-bit pairs within each byte lane.
     for word_idx in 0..2u64 {
@@ -460,8 +468,16 @@ fn run_n10(adj_reps: u64, bypass_reps: u64, random_n: u64) -> (u64, u64, u64) {
         let target = rng.below(2) as usize;
         let b0 = rng.below(64);
         let mut b1 = rng.below(64);
-        while b1 == b0 || (b1 as i64 - b0 as i64).abs() == 1 {
+        // Bounded redraw: 64 attempts, then a deterministic non-adjacent
+        // fallback (b0 + 2 mod 64 is never equal to or adjacent to b0).
+        let mut attempts = 0u32;
+        while b1 == b0 || b1.abs_diff(b0) == 1 {
+            if attempts >= 64 {
+                b1 = (b0 + 2) % 64;
+                break;
+            }
             b1 = rng.below(64);
+            attempts += 1;
         }
         let flips = (1u64 << b0) | (1u64 << b1);
         let (word, other) = if target == 0 { (PN_BASE, OCEL_BASE) } else { (OCEL_BASE, PN_BASE) };
@@ -484,43 +500,54 @@ fn run_n10(adj_reps: u64, bypass_reps: u64, random_n: u64) -> (u64, u64, u64) {
     }
 
     // Exactly-one-class reconciliation law, overall and per injection class.
-    assert_eq!(refused + lawful_dead + sdc, total, "every fault must land in exactly one class");
-    assert_eq!(class_hist[0][0] + class_hist[0][1] + class_hist[0][2], adj_reps * 112);
-    assert_eq!(class_hist[1][0] + class_hist[1][1] + class_hist[1][2], bypass_reps * 16);
-    assert_eq!(class_hist[2][0] + class_hist[2][1] + class_hist[2][2], random_n);
-    assert_eq!(
-        lawful_dead,
-        dead_equivalent + lawful_different,
-        "LAWFUL-DEAD sub-classes must reconcile"
-    );
-    assert_eq!(sdc, 0, "SDC must be 0.000% — silent corruption detected");
-    assert!(refused > 0, "court is vacuous if no fault was ever refused");
+    if refused + lawful_dead + sdc != total {
+        return Err("every fault must land in exactly one class");
+    }
+    if class_hist[0][0] + class_hist[0][1] + class_hist[0][2] != adj_reps * 112 {
+        return Err("adjacent-pair class counts did not reconcile");
+    }
+    if class_hist[1][0] + class_hist[1][1] + class_hist[1][2] != bypass_reps * 16 {
+        return Err("bypass class counts did not reconcile");
+    }
+    if class_hist[2][0] + class_hist[2][1] + class_hist[2][2] != random_n {
+        return Err("randomized-pair class counts did not reconcile");
+    }
+    if lawful_dead != dead_equivalent + lawful_different {
+        return Err("LAWFUL-DEAD sub-classes must reconcile");
+    }
+    if sdc != 0 {
+        return Err("SDC must be 0.000% — silent corruption detected");
+    }
+    if refused == 0 {
+        return Err("court is vacuous if no fault was ever refused");
+    }
     // The bypass attempt must never amplify into SDC and must be refused a
     // meaningful share of the time via the surviving check.
-    assert_eq!(class_hist[1][2], 0, "bypass class produced SDC");
-    assert!(bypass_refused > 0, "bypass class never refused — court vacuous");
-    (refused, lawful_dead, sdc)
+    if class_hist[1][2] != 0 {
+        return Err("bypass class produced SDC");
+    }
+    if bypass_refused == 0 {
+        return Err("bypass class never refused — court vacuous");
+    }
+    Ok((refused, lawful_dead, sdc))
 }
 
-/// Hoisted N10 fast-tier court probe (previously the body of
-/// `n10_seu_double_bit_zero_sdc_fast`): the fast census plus its
-/// reconciliation, zero-SDC, bypass and fail-closed laws. Returns
-/// `(refused, lawful_dead, sdc)`; panics (verdict Fail-equivalent) on any
-/// violated law.
-pub(crate) fn n10_run_court_probe() -> (u64, u64, u64) {
+/// Hoisted N10 fast-tier court probe: the fast census plus its
+/// reconciliation, zero-SDC, bypass and fail-closed laws.
+pub(crate) fn n10_run_court_probe() -> Result<(u64, u64, u64), &'static str> {
     run_n10(N10_FAST_ADJ_REPS, N10_FAST_BYPASS_REPS, N10_FAST_RANDOM_N)
 }
 
 #[test]
 fn n10_seu_double_bit_zero_sdc_fast() {
-    n10_run_court_probe();
+    assert!(n10_run_court_probe().is_ok());
 }
 
 #[test]
 #[ignore = "nato-tier3"]
 fn n10_seu_double_bit_zero_sdc_full() {
     // Full tier: donor scale, verbatim budget (500,000).
-    run_n10(N10_FULL_ADJ_REPS, N10_FULL_BYPASS_REPS, N10_FULL_RANDOM_N);
+    assert!(run_n10(N10_FULL_ADJ_REPS, N10_FULL_BYPASS_REPS, N10_FULL_RANDOM_N).is_ok());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -571,8 +598,9 @@ pub(crate) fn n09_positive_control() -> bool {
     // Flip post bit 4 (bit 36): post 0x000C -> 0x001C, so next_m gains the
     // forbidden bit 4 (next_m 0x008C -> 0x009C). Verb and token still hold.
     let pn_corrupt = PN_BASE ^ (1u64 << 36);
-    // Sanity: the oracle refuses exactly this fault.
-    assert_eq!(lawful_image(pn_corrupt, OCEL_BASE, INVARIANT_MASK), None);
+    if lawful_image(pn_corrupt, OCEL_BASE, INVARIANT_MASK).is_some() {
+        return false;
+    }
     let (cls, _dead_eq) =
         classify_with(leaky_advance, pn_corrupt, OCEL_BASE, INVARIANT_MASK, baseline_next);
     cls == SeuClass::Sdc
@@ -587,7 +615,9 @@ pub(crate) fn n10_positive_control() -> bool {
     let baseline_next = advance(PN_BASE, OCEL_BASE, INVARIANT_MASK);
     // Clear marking bit 1 (bit 1): m 0x0082 -> 0x0080, m & pre != pre.
     let pn_corrupt = PN_BASE ^ (1u64 << 1);
-    assert_eq!(lawful_image(pn_corrupt, OCEL_BASE, INVARIANT_MASK), None);
+    if lawful_image(pn_corrupt, OCEL_BASE, INVARIANT_MASK).is_some() {
+        return false;
+    }
     let (cls, _dead_eq) =
         classify_with(maskless_advance, pn_corrupt, OCEL_BASE, INVARIANT_MASK, baseline_next);
     cls == SeuClass::Sdc
@@ -637,10 +667,24 @@ impl Court for SeuSingleBitCourt {
     }
 
     fn run(&self, _candidate: &CandidateRef) -> CourtOutcome {
-        let (refused, lawful_dead, sdc) = n09_run_court_probe();
-        // The probe's asserts already guarantee `sdc == 0` and
-        // `refused > 0` on return (any violation panics); the verdict law
-        // is restated so the receipt carries the rule, not the panic path.
+        let (refused, lawful_dead, sdc) = match n09_run_court_probe() {
+            Ok(counts) => counts,
+            Err(reason) => {
+                return CourtOutcome {
+                    verdict: Verdict::Fail,
+                    metrics: vec![("error", MetricValue::Str(reason.to_string()))],
+                    scoping: ScopingRecord::partial(
+                        "SEU single-bit-fault census over the dual-word advance law: 0% SDC and \
+                         fail-closed (or structurally-0 HALT) on every injected flip",
+                        "fast tier: 10,000 LCG-sampled single-bit flips (donor seed, prefix-stream \
+                         tiering), independent `lawful_image` oracle, classified REFUSED / \
+                         LAWFUL-DEAD / SDC, with a leaky-mutant positive control",
+                        "the 1,000,000-flip donor-scale full tier runs behind `#[ignore = \
+                         \"nato-tier3\"]`; HALT is structurally 0 (total fn), not separately measured",
+                    ),
+                };
+            }
+        };
         let verdict =
             if sdc == 0 && refused + lawful_dead == FAST_N { Verdict::Pass } else { Verdict::Fail };
         CourtOutcome {
@@ -695,10 +739,26 @@ impl Court for SeuDoubleBitCourt {
     }
 
     fn run(&self, _candidate: &CandidateRef) -> CourtOutcome {
-        let (refused, lawful_dead, sdc) = n10_run_court_probe();
-        // Same restated verdict law as N09: the probe's asserts guarantee
-        // zero SDC, a refused bypass share, and class reconciliation.
         let total = N10_FAST_ADJ_REPS * 112 + N10_FAST_BYPASS_REPS * 16 + N10_FAST_RANDOM_N;
+        let (refused, lawful_dead, sdc) = match n10_run_court_probe() {
+            Ok(counts) => counts,
+            Err(reason) => {
+                return CourtOutcome {
+                    verdict: Verdict::Fail,
+                    metrics: vec![("error", MetricValue::Str(reason.to_string()))],
+                    scoping: ScopingRecord::partial(
+                        "SEU double-bit-fault census over the dual-word advance law: 0% SDC, zero \
+                         bypass-class SDC, and fail-closed (or structurally-0 HALT) on every injected \
+                         fault",
+                        "fast tier: all 112 adjacent pairs x 15 reps, all 16 bypass combos x 25 reps, \
+                         and 7,920 randomized non-adjacent pairs (donor seed, prefix-stream tiering), \
+                         independent `lawful_image` oracle, with a maskless-mutant positive control",
+                        "the donor-scale 500,000-fault full tier runs behind `#[ignore = \
+                         \"nato-tier3\"]`; HALT is structurally 0 (total fn), not separately measured",
+                    ),
+                };
+            }
+        };
         let verdict =
             if sdc == 0 && refused + lawful_dead == total { Verdict::Pass } else { Verdict::Fail };
         CourtOutcome {
