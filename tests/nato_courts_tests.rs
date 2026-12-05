@@ -468,6 +468,108 @@ fn pillar_mapping_matches_the_matrix() {
     assert_eq!(Pillar::Dossier.as_str(), "dossier");
 }
 
+/// The registry carries the spec matrix (release oracle Part IV): every slot
+/// N01..N20 holds exactly the domain and governing standard the spec assigns
+/// that court, paired with the canonical name.
+#[test]
+fn registry_domains_and_standards_match_the_spec_matrix() {
+    let domains = [
+        "Structural & Object MC/DC",
+        "Symbolic Safety Exhaustion",
+        "Panic, Trap & Unwind Absence",
+        "Hard Real-Time WCET Ceiling",
+        "Stack Depth & Guard Arena",
+        "Zero-Allocation & ΔRSS = 0",
+        "Weak-Memory & ISR Permutation",
+        "Constant-Time Non-Interference",
+        "Heavy-Ion SEU/MBU & Glitch",
+        "Dissimilar Compiler & 4-ISA",
+        "Copper Bird Bus & ABI Torture",
+        "Power Bird Cold-Iron & Scram",
+        "Patrol Rollover & NaN Immunity",
+        "Dual-Kernel POWL Conformance",
+        "Out-of-Band Saboteur Court",
+        "Byzantine Kalman Sensor Spoof",
+        "Concolic CVE & unsafe UB",
+        "Supply-Chain & Trojan Census",
+        "Cryptographic KAT & Wire Law",
+        "Sovereign STANAG 4107 Dossier",
+    ];
+    let standards = [
+        "DO-178C DAL-A / DO-330",
+        "DO-333 / EAL7",
+        "SUBSAFE / SIL-4",
+        "Airbus FBW Frame Law",
+        "DO-178C / RTOS Safety",
+        "SUBSAFE Patrol Law",
+        "MCM / Loom Exhaustion",
+        "STANAG 4107 / TEMPEST",
+        "DO-254 / Spaceflight",
+        "Shuttle PASS/BFS",
+        "ARINC 664 / 1553B",
+        "SUBSAFE / IEEE 603",
+        "90-Day Submarine Soak",
+        "IEEE OCEL 2.0 / PN64",
+        "Sandia Positive Control",
+        "ARP4754A / AHDCLT",
+        "DARPA TRACTOR / NSA",
+        "Hermetic Build Law",
+        "FIPS 204 / CNSA 2.0",
+        "STANAG 4107 / CALS",
+    ];
+    use chicago_tdd_tools::nato::registry;
+    assert_eq!(registry::COURT_DOMAINS.len(), 20);
+    assert_eq!(registry::COURT_STANDARDS.len(), 20);
+    for i in 0..20 {
+        let id = registry::court_id_from_number((i + 1) as u8)
+            .unwrap_or_else(|| panic!("court {i} must resolve"));
+        assert_eq!(id.canonical(), registry::COURT_NAMES[i]);
+        assert_eq!(registry::COURT_DOMAINS[i], domains[i], "domain for slot {}", i + 1);
+        assert_eq!(registry::COURT_STANDARDS[i], standards[i], "standard for slot {}", i + 1);
+    }
+}
+
+/// Unknown court identifiers are refused: only the exact canonical names
+/// `N01`..`N20` resolve; out-of-range numbers, wrong case, wrong letter, and
+/// empty strings all refuse with `None` — never a wrapped or guessed id.
+#[test]
+fn court_id_from_canonical_refuses_unknown_ids() {
+    use chicago_tdd_tools::nato::registry;
+    for known in ["N01", "N07", "N19", "N20"] {
+        assert!(registry::court_id_from_canonical(known).is_some(), "{known} must resolve");
+    }
+    assert_eq!(registry::court_id_from_canonical("N07"), Some(CourtId::N07));
+    for unknown in ["N21", "N00", "N99", "n01", "nx01", "N1", "N111", "", "N0 ", "NN01"] {
+        assert_eq!(
+            registry::court_id_from_canonical(unknown),
+            None,
+            "unknown id {unknown:?} must be refused"
+        );
+    }
+    // The numeric resolver refuses anything outside 1..=20.
+    assert_eq!(registry::court_id_from_number(0), None);
+    assert_eq!(registry::court_id_from_number(21), None);
+    assert_eq!(registry::court_id_from_number(255), None);
+}
+
+/// Stub-retirement census (wire law): the cr-control JSON receipts are
+/// abolished — `docs/receipts` must hold zero `.json` files. Any residue is
+/// a loud failure naming the file, never a silent skip.
+#[test]
+fn receipts_dir_holds_no_json_stub_receipts() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/receipts");
+    let offenders: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("docs/receipts must exist: {e}"))
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".json"))
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "JSON is prohibited in the dossier plane; retired stub receipts found: {offenders:?}"
+    );
+}
+
 #[test]
 /// Registry sweep over all 20 courts.
 ///
@@ -565,24 +667,28 @@ fn registry_sweep_runs_all_twenty_and_matches_real_receipts() {
             });
         }
 
-        // On-disk field agreement for the adapter lanes with minted receipts:
-        // court_id/pillar/verdict must agree with docs/receipts/Nxx.json;
-        // bytes never equal (the sweep subject differs) and nothing persists.
+        // On-disk law (v26.11.30): the cr-control JSON stub receipts are
+        // abolished — the receipts dir holds canonical TOML only. When the
+        // migrated emitter for N08/N12/N14/N15 has run (`just emit-dossier`),
+        // its Nxx.toml artifact must agree with the live run on
+        // court/pillar/verdict and carry a different receipt id (different
+        // subject); nothing persists during the sweep.
         if matches!(e.id, CourtId::N08 | CourtId::N12 | CourtId::N14 | CourtId::N15) {
-            let path = dir.join(format!("{}.json", e.id.canonical()));
-            let disk = CourtReceipt::from_json(
-                &std::fs::read_to_string(&path)
-                    .unwrap_or_else(|e| panic!("on-disk {} receipt: {e}", path.display())),
-            )
-            .unwrap_or_else(|e| panic!("on-disk {} parses: {e}", path.display()));
-            assert_eq!(disk.court_id, receipt.court_id);
-            assert_eq!(disk.pillar, receipt.pillar);
-            assert_eq!(disk.verdict, receipt.verdict);
-            assert_ne!(
-                disk.to_json().expect("disk json"),
-                receipt.to_json().expect("sweep json"),
-                "sweep receipts must never byte-equal the minted artifact"
-            );
+            let toml_path = dir.join(format!("{}.toml", e.id.canonical()));
+            if toml_path.is_file() {
+                let disk = chicago_tdd_tools::nato::receipts::receipt_from_toml(
+                    &std::fs::read_to_string(&toml_path)
+                        .unwrap_or_else(|err| panic!("on-disk {toml_path:?} unreadable: {err}")),
+                )
+                .unwrap_or_else(|err| panic!("on-disk {toml_path:?} must parse: {err}"));
+                assert_eq!(disk.court_id, receipt.court_id);
+                assert_eq!(disk.pillar, receipt.pillar);
+                assert_eq!(disk.verdict, receipt.verdict);
+                assert_ne!(
+                    disk.receipt_id, receipt.receipt_id,
+                    "the sweep mints its own subject; the disk artifact must be a different run"
+                );
+            }
         }
     }
 

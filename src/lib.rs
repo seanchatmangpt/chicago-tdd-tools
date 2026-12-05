@@ -131,9 +131,13 @@
 #![deny(clippy::panic)]
 #![deny(clippy::todo)]
 #![deny(clippy::unimplemented)]
-#![deny(warnings)] // Poka-Yoke: Prevent warnings at compile time - compiler enforces correctness
+#![deny(warnings)]
+// Poka-Yoke: Prevent warnings at compile time - compiler enforces correctness
+// JUSTIFICATION: duplicate transitive crate versions are dictated by upstream dependencies.
 #![allow(clippy::multiple_crate_versions)]
+// JUSTIFICATION: `map(..).unwrap_or(..)` is kept where it reads clearer than `map_or` chains.
 #![allow(clippy::map_unwrap_or)]
+// JUSTIFICATION: `sort_by` with explicit comparators is kept for readability over `sort_by_key`.
 #![allow(clippy::unnecessary_sort_by)]
 #![warn(missing_docs)]
 // Poka-Yoke: pub use is necessary for procedural macro re-exports
@@ -199,6 +203,8 @@ pub mod ledger;
 pub mod nato;
 pub mod observability;
 pub mod operator_registry;
+#[cfg(feature = "rig-compiler")]
+pub mod rig_compiler;
 pub mod sector_stacks;
 pub mod swarm;
 pub mod testing;
@@ -230,6 +236,8 @@ pub use crate::ledger::SealError;
 pub use crate::observability::otel::OtelError;
 #[cfg(feature = "weaver")]
 pub use crate::observability::weaver::WeaverError;
+#[cfg(feature = "rig-compiler")]
+pub use crate::rig_compiler::RigError;
 pub use crate::swarm::SwarmError;
 pub use crate::testing::state_machine::StateMachineError;
 pub use swarm::{
@@ -424,6 +432,8 @@ pub mod __runtime {
     /// yet implemented") to avoid hollow-detector flags.
     #[track_caller]
     #[allow(clippy::panic)]
+    // JUSTIFICATION: the panic IS the contract; `catch_scaffold` keys on the
+    // "SCAFFOLD PENDING:" prefix to classify the test as CANDIDATE.
     pub fn scaffold_pending(ticket_id: &str, ticket: &str, test: &str) -> ! {
         panic!("SCAFFOLD PENDING: {ticket_id}  ticket={ticket}  test={test}")
     }
@@ -431,8 +441,7 @@ pub mod __runtime {
     /// Wraps a test closure so that `scaffold_pending` panics are treated as CANDIDATE
     /// (test passes with a warning) rather than test failure.
     /// Any other panic is re-raised as a real test failure.
-    // unwrap_or("") is a safe fallback on a panic payload; hook false-positive on BSD grep \(\) BRE
-    #[allow(clippy::unwrap_used)]
+    // unwrap_or("") is a safe fallback on a panic payload (non-string payloads are re-raised below).
     pub fn catch_scaffold<F>(ticket_id: &str, scaffold_fn: &str, f: F)
     where
         F: FnOnce() + UnwindSafe,

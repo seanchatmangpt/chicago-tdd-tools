@@ -381,6 +381,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_custom_constraints_round_trip_through_validated_types() {
+        // Custom limits accept what defaults reject, and the error reports the custom max.
+        let strict = GuardValidator::with_constraints(2, 3);
+        assert!(strict.validate_run_len(2).is_ok());
+        assert!(matches!(
+            strict.validate_run_len(3),
+            Err(GuardConstraintError::MaxRunLengthExceeded(3, 2))
+        ));
+        assert!(matches!(
+            strict.validate_batch_size(4),
+            Err(GuardConstraintError::MaxBatchSizeExceeded(4, 3))
+        ));
+        let lax = GuardValidator::with_constraints(16, 5000);
+        assert!(lax.validate_run_len(9).is_ok());
+        assert!(lax.validate_batch_size(1001).is_ok());
+        assert!(GuardValidator::new().validate_run_len(9).is_err());
+    }
+
+    #[test]
+    fn test_validated_run_data_round_trip() {
+        let run = ValidatedRun::<3>::new(vec![7, 8, 9]);
+        assert!(run.is_ok());
+        if let Ok(run) = run {
+            assert_eq!(run.data(), &[7, 8, 9]);
+            assert!(!run.is_empty());
+            // Output of the typed constructor satisfies the runtime validator.
+            assert!(GuardValidator::new().validate_run(run.data()).is_ok());
+            assert_eq!(run.into_data(), vec![7, 8, 9]);
+        }
+        // Negative: wrong length is refused with a typed error.
+        assert!(matches!(
+            ValidatedRun::<3>::new(vec![1]),
+            Err(GuardConstraintError::InvalidConstraintValue(_))
+        ));
+    }
+
+    #[test]
+    fn test_validated_batch_data_round_trip() {
+        let batch = ValidatedBatch::<100>::new(vec![1u8; 100]);
+        assert!(batch.is_ok());
+        if let Ok(batch) = batch {
+            assert!(GuardValidator::new().validate_batch(batch.data()).is_ok());
+            assert_eq!(batch.into_data(), vec![1u8; 100]);
+        }
+        assert!(ValidatedBatch::<100>::new(vec![1u8; 99]).is_err());
+        assert!(ValidatedRun::<0>::new(Vec::new()).is_ok_and(|r| r.is_empty()));
+    }
+
     // ========================================================================
     // Compile-Time Validation Documentation Tests
     // ========================================================================

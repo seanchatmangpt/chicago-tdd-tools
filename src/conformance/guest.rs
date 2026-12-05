@@ -78,7 +78,13 @@
 //!
 //! ```text
 //! offset  size  field
-//! 0       1     outcome byte: 0 = Yielded, 1 = Complete, 2 = Violation
+//! 0       1     outcome byte: 0 = Yielded, 1 = Complete, 2 = Violation.
+//!               Complete is reported as 1 only under the seal rule
+//!               (`steps == events_total` AND `final_marking == terminal_marking`);
+//!               otherwise it is downgraded to 0, identical to the seal outcome
+//!               byte, so a host recomputing the seal preimage agrees. A
+//!               downgraded 0 carries `remaining_events` = 0, which
+//!               distinguishes it from a true Yield.
 //! 1       4     remaining_events_le32  (valid for Yielded; else 0)
 //! 5       4     steps_executed_le32    (summary; valid unless Yielded)
 //! 9       4     events_total_le32      (summary; valid unless Yielded)
@@ -95,7 +101,8 @@
 //!
 //! ```text
 //! 8B LE steps_executed | 8B LE events_total | 8B LE final_marking
-//! | 1B outcome (0 Incomplete / 1 Complete / 2 Faulted)
+//! | 1B outcome (0 Incomplete / 1 Complete / 2 Faulted; Complete only when
+//! |     steps == events_total AND final_marking == terminal_marking, else 0)
 //! | 1B violation code (table in `violation`; 0 when not Faulted)
 //! | 8B reserved (zero)
 //! ```
@@ -108,7 +115,8 @@
 //! 0..8    LE steps_executed
 //! 8..16   LE events_total
 //! 16..24  LE final_marking
-//! 24      outcome (0 Incomplete / 1 Complete / 2 Faulted)
+//! 24      outcome (0 Incomplete / 1 Complete / 2 Faulted; same
+//!         `seal_outcome_byte` rule as the step-status outcome byte)
 //! 25      violation code (table in `violation`; 0 when not Faulted)
 //! 26..58  module_digest (32B; BLAKE3 of the wasm artifact with its
 //!         CTT_MODULE_DIGEST slot zero-filled — build-time threaded, W-ABI2
@@ -155,9 +163,10 @@
 //! | 11   | `ERR_CAP_TOO_SMALL`     | out-buffer capacity below the record's fixed length (pure capacity meaning at v2) |
 //! | 12   | `ERR_SEAL_UNAVAILABLE`  | sealing requested without the `ledger` feature |
 //! | 13   | `ERR_STREAM_ALIGNMENT`  | stream byte length not a multiple of 8 |
-//! | 14   | `ERR_OOB_READ`          | an input span (`net_buf`/`stream_ptr`) reaches at/past the installed linear-memory bound |
-//! | 15   | `ERR_OOB_WRITE`         | an out-buffer span reaches at/past the installed linear-memory bound (the former v1 `ERR_CAP_TOO_SMALL` overload) |
+//! | 14   | `ERR_OOB_READ`          | an input span (`net_buf`/`stream_ptr`) extends past the installed linear-memory end (ending exactly at the end is in bounds) |
+//! | 15   | `ERR_OOB_WRITE`         | an out-buffer span extends past the installed linear-memory end (ending exactly at the end is in bounds; the former v1 `ERR_CAP_TOO_SMALL` overload) |
 //! | 16   | `ERR_DEFERRED_HEAP`     | a heap-requiring path was requested under the deferred-heap ABI tier (reserved; not yet returned) |
+//! | 17   | `ERR_SESSION_TERMINAL`  | attach into a session already `Complete` or `Faulted` |
 //!
 //! # Handle encoding
 //!
@@ -200,7 +209,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use crate::conformance::{
-    loader::PowlModel, ConformanceError, ConformanceSession, ReportOutcome, YieldStatus,
+    loader::PowlModel, ConformanceError, ConformanceSession, Phase, ReportOutcome, YieldStatus,
 };
 
 // ---------------------------------------------------------------------------
@@ -237,11 +246,12 @@ pub const ERR_CAP_TOO_SMALL: i32 = 11;
 pub const ERR_SEAL_UNAVAILABLE: i32 = 12;
 /// Stream byte length not a multiple of 8.
 pub const ERR_STREAM_ALIGNMENT: i32 = 13;
-/// An input span (`net_buf` / `stream_ptr`) reaches at/past the installed
-/// linear-memory bound (or the span computation overflows).
+/// An input span (`net_buf` / `stream_ptr`) extends past the installed
+/// linear-memory end (a span ending exactly at the end is in bounds), or the
+/// span computation overflows.
 pub const ERR_OOB_READ: i32 = 14;
-/// An out-buffer span reaches at/past the installed linear-memory bound
-/// (or the span computation overflows).
+/// An out-buffer span (the bytes actually written) extends past the installed
+/// linear-memory end, or the span computation overflows.
 ///
 /// The former v1 `ERR_CAP_TOO_SMALL` overload, split out per W-ABI2 item 4
 /// so guest OOB is distinct from capacity refusals.
@@ -250,6 +260,10 @@ pub const ERR_OOB_WRITE: i32 = 15;
 /// Reserved at v2 — defined and documented now so the errno space is
 /// stable; no current entry point returns it.
 pub const ERR_DEFERRED_HEAP: i32 = 16;
+/// Attach into a session already in a terminal phase (`Complete` or
+/// `Faulted`). Distinct from [`ERR_STREAM_EMPTY`]: the stream may be valid,
+/// the session is what refuses it.
+pub const ERR_SESSION_TERMINAL: i32 = 17;
 
 /// ABI revision reported by [`ctt_guest_abi_version`]. v2: 58-byte seal
 /// preimage with a threaded module digest, and the split OOB read/write
@@ -319,13 +333,44 @@ pub const SEAL_PREIMAGE_ACTIVE_LEN: usize = SEAL_PREIMAGE_V2_LEN;
 
 /// Build-time module-identity slot (32 bytes).
 ///
-/// Zero-filled by default. The build pipeline (an xtask/CI step, **not**
-/// `build.rs` — the artifact cannot hash itself) splices
-/// `BLAKE3(zero-filled artifact bytes)` into this slot post-link. Callers
-/// may pass it as the default `module_digest` until that splicing step
-/// lands. An all-zero digest means **"module identity not yet attested"** —
-/// it is disclosed as such and never silently trusted as an attestation.
-pub static CTT_MODULE_DIGEST: [u8; MODULE_DIGEST_LEN] = [0u8; MODULE_DIGEST_LEN];
+/// Zero-filled by default. The post-link `ctt-splice-digest` tool (Justfile
+/// splice recipe; **not** `build.rs` — the artifact cannot hash itself)
+/// writes `BLAKE3(artifact with slot zeroed)` into the 32 digest bytes in
+/// place. The slot is preceded by the 8-byte `CTTDIGv1` marker, which
+/// survives splicing so the tool and `--verify` locate it unambiguously.
+/// An all-zero digest means **"module identity not yet attested"** — it is
+/// disclosed as such and never silently trusted as an attestation.
+///
+/// Read it only through [`module_digest`] (volatile): a plain load of an
+/// immutable zero static may be constant-folded by LLVM, hiding the splice.
+#[repr(C)]
+pub struct ModuleDigestSlot {
+    /// Slot marker (`CTTDIGv1`) searched for by `ctt-splice-digest`.
+    pub marker: [u8; 8],
+    /// The 32 digest bytes rewritten post-link.
+    pub digest: [u8; MODULE_DIGEST_LEN],
+}
+
+/// Build-time module-identity slot: marker + 32 digest bytes.
+#[used]
+pub static CTT_MODULE_DIGEST_SLOT: ModuleDigestSlot =
+    ModuleDigestSlot { marker: *b"CTTDIGv1", digest: [0u8; MODULE_DIGEST_LEN] };
+
+/// Reads the (possibly spliced) module digest with volatile loads so the
+/// compiler cannot fold the zero initializer into the seal preimage.
+#[must_use]
+pub fn module_digest() -> [u8; MODULE_DIGEST_LEN] {
+    let mut out = [0u8; MODULE_DIGEST_LEN];
+    let base = CTT_MODULE_DIGEST_SLOT.digest.as_ptr();
+    let mut i = 0;
+    while i < MODULE_DIGEST_LEN {
+        // JUSTIFICATION: `i < MODULE_DIGEST_LEN`, pointer is into a live
+        // static array; volatile defeats constant folding of the zero init.
+        out[i] = unsafe { core::ptr::read_volatile(base.add(i)) };
+        i += 1;
+    }
+    out
+}
 
 // ---------------------------------------------------------------------------
 // Violation code table (byte values used in the seal preimage)
@@ -407,7 +452,7 @@ static TABLE: std::sync::Mutex<Table> = std::sync::Mutex::new(Table::new());
 /// installed: the native host tier passes real allocations, so there is
 /// nothing to validate against. The embedding runtime installs the bound
 /// from the Wasm memory size at instantiation; the ABI then refuses any
-/// span (read or write) that reaches at/past the bound with a typed errno
+/// span (read or write) that extends past the end with a typed errno
 /// instead of a load/store trap. A stale bound is a fail-closed hazard only
 /// for addresses inside a *grown* memory tail, so the embedder must refresh
 /// it after every `memory.grow` — the refusal is typed (`ERR_OOB_READ` for
@@ -430,25 +475,31 @@ pub fn linear_memory_end() -> usize {
     LINEAR_MEMORY_END.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// True when the `[ptr, ptr+len)` span falls at/past the installed
-/// linear-memory bound (or the span computation overflows). With no bound
-/// installed (`0`, native host tier) no span can be out of bounds.
-pub(crate) fn span_oob(ptr: *const u8, len: usize) -> bool {
-    let end = LINEAR_MEMORY_END.load(std::sync::atomic::Ordering::SeqCst);
+/// Pure span law against an explicit `end`: true when `[ptr, ptr+len)` extends
+/// past `end` (a span ending exactly at `end` is in bounds) or the span
+/// computation overflows. `end == 0` means no bound (never out of bounds).
+pub(crate) fn span_oob_with(end: usize, ptr: usize, len: usize) -> bool {
     if end == 0 {
         return false;
     }
     // (is_none_or: None (overflow) stays out-of-bounds.)
-    (ptr as usize).checked_add(len).is_none_or(|span_end| span_end > end)
+    ptr.checked_add(len).is_none_or(|span_end| span_end > end)
 }
 
-/// Read-side span law: an input span at/past the bound is
+/// True when the `[ptr, ptr+len)` span extends past the installed
+/// linear-memory end (or the span computation overflows). With no bound
+/// installed (`0`, native host tier) no span can be out of bounds.
+pub(crate) fn span_oob(ptr: *const u8, len: usize) -> bool {
+    span_oob_with(LINEAR_MEMORY_END.load(std::sync::atomic::Ordering::SeqCst), ptr as usize, len)
+}
+
+/// Read-side span law: an input span extending past the end is
 /// [`ERR_OOB_READ`] (W-ABI2 item 4).
 pub(crate) fn in_span_oob(ptr: *const u8, len: usize) -> bool {
     span_oob(ptr, len)
 }
 
-/// Write-side span law: an out-buffer span at/past the bound is
+/// Write-side span law: an out-buffer span extending past the end is
 /// [`ERR_OOB_WRITE`] (W-ABI2 item 4).
 pub(crate) fn out_span_oob(ptr: *const u8, cap: usize) -> bool {
     span_oob(ptr, cap)
@@ -628,8 +679,21 @@ pub const extern "C" fn ctt_guest_abi_version() -> u32 {
 ///
 /// # Safety
 ///
-/// `net_buf` must point to `net_len` readable bytes; `out_handle` must point
-/// to one writable `u64`. Host obligations under the ABI.
+/// Caller obligations (the guest cannot verify these; everything else is
+/// refused with a typed status):
+///
+/// - `net_buf` must be null (refused `ERR_NULL_PTR`) or point to `net_len`
+///   bytes readable for the duration of the call; byte alignment suffices.
+/// - `out_handle` must be null (refused `ERR_NULL_PTR`) or point to 8
+///   writable bytes. Alignment is NOT required: the handle is stored with an
+///   unaligned write.
+/// - Spans extending past the installed linear-memory end (see
+///   [`set_linear_memory_end`]) or overflowing the address space are refused
+///   `ERR_OOB_READ` / `ERR_OOB_WRITE`; with no bound installed (native tier)
+///   the caller owns the validity of the full spans.
+/// - `out_handle` must not overlap `net_buf`.
+///
+/// On any non-`OK` status `*out_handle` is untouched and no slot is consumed.
 #[no_mangle]
 pub unsafe extern "C" fn ctt_session_new(
     net_buf: *const u8,
@@ -649,6 +713,10 @@ unsafe fn ctt_session_new_impl(net_buf: *const u8, net_len: u32, out_handle: *mu
     // linear-memory bound is a typed ERR_OOB_READ, not a load trap.
     if in_span_oob(net_buf, net_len as usize) {
         return ERR_OOB_READ;
+    }
+    // The 8-byte handle out-word must also lie inside linear memory.
+    if out_span_oob(out_handle.cast::<u8>().cast_const(), core::mem::size_of::<u64>()) {
+        return ERR_OOB_WRITE;
     }
     let Some(bytes) = slice_from_raw(net_buf, net_len) else {
         return ERR_NULL_PTR;
@@ -689,7 +757,10 @@ unsafe fn ctt_session_new_impl(net_buf: *const u8, net_len: u32, out_handle: *mu
         None => ERR_TABLE_FULL,
         Some(slot) => {
             let generation = t.slots[slot].generation;
-            *out_handle = encode_handle(slot, generation);
+            // JUSTIFICATION: the host's `*mut u64` carries no alignment
+            // guarantee across the C ABI; an unaligned write is UB-free for
+            // any 8 writable bytes.
+            out_handle.write_unaligned(encode_handle(slot, generation));
             t.slots[slot].session = Some(session);
             t.occupied |= 1 << slot;
             OK
@@ -701,7 +772,19 @@ unsafe fn ctt_session_new_impl(net_buf: *const u8, net_len: u32, out_handle: *mu
 ///
 /// # Safety
 ///
-/// `stream_ptr` must point to `stream_len` readable bytes.
+/// Caller obligations:
+///
+/// - `stream_ptr` must be null (refused `ERR_NULL_PTR`) or point to
+///   `stream_len` bytes readable for the duration of the call. Byte
+///   alignment suffices: words are assembled little-endian from bytes.
+/// - A span extending past the linear-memory end (ending exactly at the end
+///   is in bounds) is refused `ERR_OOB_READ`; with no bound installed the
+///   caller owns span validity.
+/// - `stream_len` of 0 is `ERR_STREAM_EMPTY`, a non-multiple of 8 is
+///   `ERR_STREAM_ALIGNMENT`; a `Complete`/`Faulted` session is
+///   `ERR_SESSION_TERMINAL`; a stale, forged, or dropped `handle` is
+///   `ERR_BAD_HANDLE`. The stream is copied, so the buffer need not outlive
+///   the call.
 #[no_mangle]
 pub unsafe extern "C" fn ctt_session_attach(
     handle: u64,
@@ -726,7 +809,7 @@ unsafe fn ctt_session_attach_impl(handle: u64, stream_ptr: *const u8, stream_len
     if bytes.is_empty() {
         return ERR_STREAM_EMPTY;
     }
-    if bytes.len() % 8 != 0 {
+    if !bytes.len().is_multiple_of(8) {
         return ERR_STREAM_ALIGNMENT;
     }
     let Some(words) = decode_stream(bytes) else {
@@ -739,11 +822,17 @@ unsafe fn ctt_session_attach_impl(handle: u64, stream_ptr: *const u8, stream_len
                 // JUSTIFICATION: resolve() proved occupancy; the Option is
                 // Some by the table invariant.
                 t.slots[slot].session.as_mut().map_or(ERR_BAD_HANDLE, |s| {
+                    // A terminal (Complete/Faulted) session refuses attach;
+                    // that is not an empty stream, so it gets its own errno.
+                    if matches!(s.phase(), Phase::Complete | Phase::Faulted(_)) {
+                        return ERR_SESSION_TERMINAL;
+                    }
                     match s.attach_stream(&words) {
                         Ok(()) => OK,
-                        // Kernel refuses only the empty stream, already
-                        // filtered above; map any other refusal conservatively.
-                        Err(_) => ERR_STREAM_EMPTY,
+                        // Empty stream is filtered above; the only other
+                        // kernel refusal is a stream longer than u32::MAX
+                        // words, which is a span-class refusal.
+                        Err(_) => ERR_OOB_READ,
                     }
                 })
             }
@@ -756,8 +845,15 @@ unsafe fn ctt_session_attach_impl(handle: u64, stream_ptr: *const u8, stream_len
 ///
 /// # Safety
 ///
-/// `out_status` must point to `out_cap` writable bytes;
-/// `out_cap >= STEP_STATUS_LEN` is required.
+/// Caller obligations:
+///
+/// - `out_status` must be null (refused `ERR_NULL_PTR`) or point to
+///   `out_cap` writable bytes; byte alignment suffices.
+/// - `out_cap < STEP_STATUS_LEN` is refused `ERR_CAP_TOO_SMALL`; a span
+///   extending past the linear-memory end is refused `ERR_OOB_WRITE`.
+/// - Exactly `STEP_STATUS_LEN` bytes are written, only on `OK`; on any other
+///   status the buffer is untouched. A bad `handle` is `ERR_BAD_HANDLE`
+///   and no events are replayed.
 #[no_mangle]
 pub unsafe extern "C" fn ctt_session_step(
     handle: u64,
@@ -780,7 +876,9 @@ unsafe fn ctt_session_step_impl(handle: u64, quota: u32, out_status: *mut u8, ou
     // handle with an out-pointer at/past the memory end is a typed errno,
     // not a Wasm store trap. v2: distinct ERR_OOB_WRITE, no longer the
     // ERR_CAP_TOO_SMALL overload.
-    if out_span_oob(out_status, out_cap as usize) {
+    // Only the STEP_STATUS_LEN bytes actually written are span-checked; a
+    // larger advertised out_cap is never touched.
+    if out_span_oob(out_status, STEP_STATUS_LEN) {
         return ERR_OOB_WRITE;
     }
     let status = with_table(|t| match resolve(t, handle) {
@@ -791,9 +889,10 @@ unsafe fn ctt_session_step_impl(handle: u64, quota: u32, out_status: *mut u8, ou
         return ERR_BAD_HANDLE;
     };
 
-    // Justification: out_cap >= STEP_STATUS_LEN was checked above.
-    #[allow(clippy::cast_sign_loss)]
-    let out = core::slice::from_raw_parts_mut(out_status, out_cap as usize);
+    // Justification: out_cap >= STEP_STATUS_LEN was checked above; only the
+    // record-length prefix is materialized as a `&mut` (the host's full
+    // capacity is never claimed exclusively).
+    let out = core::slice::from_raw_parts_mut(out_status, STEP_STATUS_LEN);
     let rec: [u8; STEP_STATUS_LEN] = match &status {
         YieldStatus::Yielded { remaining_events } => {
             let mut r = [0u8; STEP_STATUS_LEN];
@@ -805,8 +904,22 @@ unsafe fn ctt_session_step_impl(handle: u64, quota: u32, out_status: *mut u8, ou
             r
         }
         YieldStatus::Complete(summary) => {
+            let terminal = with_table(|t| {
+                resolve(t, handle).ok().and_then(|slot| {
+                    t.slots[slot].session.as_ref().map(ConformanceSession::terminal_marking)
+                })
+            });
             let mut r = [0u8; STEP_STATUS_LEN];
-            r[0] = 1;
+            // Same decision as the seal lane (`seal_outcome_byte`); a vanished
+            // handle fails closed to 0 (not Complete).
+            r[0] = terminal.map_or(0, |tm| {
+                step_complete_outcome_byte(
+                    summary.steps_executed,
+                    summary.events_total as u32,
+                    summary.final_marking,
+                    tm,
+                )
+            });
             write_u32_le(&mut r, 5, summary.steps_executed);
             write_u32_le(&mut r, 9, summary.events_total as u32);
             write_u64_le(&mut r, 13, summary.final_marking);
@@ -842,8 +955,17 @@ unsafe fn ctt_session_step_impl(handle: u64, quota: u32, out_status: *mut u8, ou
 ///
 /// # Safety
 ///
-/// `out_buf` must point to `out_cap` writable bytes; `out_len` must point to
-/// one writable `u32`.
+/// Caller obligations:
+///
+/// - `out_buf` and `out_len` must each be null (refused `ERR_NULL_PTR`) or
+///   valid: `out_buf` for `out_cap` writable bytes, `out_len` for 4 writable
+///   bytes. Alignment is NOT required for either (`out_len` is stored with
+///   an unaligned write).
+/// - `out_cap < DIGEST_LEN` is refused `ERR_CAP_TOO_SMALL`; spans reaching
+///   extending past the linear-memory end are refused `ERR_OOB_WRITE`.
+/// - `out_buf` and `out_len` must not overlap.
+/// - Outputs are written only on `OK`; any other status leaves both
+///   untouched. A stale or forged `handle` is `ERR_BAD_HANDLE`.
 #[no_mangle]
 pub unsafe extern "C" fn ctt_session_seal(
     handle: u64,
@@ -852,6 +974,51 @@ pub unsafe extern "C" fn ctt_session_seal(
     out_len: *mut u32,
 ) -> i32 {
     abi_map(ctt_session_seal_impl(handle, out_buf, out_cap, out_len))
+}
+
+/// Session outcome → seal-preimage outcome byte (0 Incomplete, 1 Complete,
+/// 2 Faulted), applying the SX8-F1 truncation law on the real seal path:
+/// `Complete` is sealed as `1` only when every bound event replayed
+/// (`steps == total_events`) AND `final_marking == terminal_marking`;
+/// otherwise it downgrades to `0` (Incomplete) — the same downgrade
+/// `guest_seal::guest_receipt_checked` applies to the receipt lane. ABI
+/// layout is unchanged; only the byte value differs for lawful prefixes.
+const fn seal_outcome_byte(
+    outcome: &ReportOutcome,
+    steps: u32,
+    total_events: u32,
+    final_marking: u64,
+    terminal_marking: u64,
+) -> u8 {
+    match outcome {
+        ReportOutcome::Incomplete => 0,
+        ReportOutcome::Complete => {
+            if steps == total_events && final_marking == terminal_marking {
+                1
+            } else {
+                0
+            }
+        }
+        ReportOutcome::Faulted(_) => 2,
+    }
+}
+
+/// Step-status outcome byte for a `Complete` step: exactly
+/// [`seal_outcome_byte`] applied to `Complete`, so the step record and the
+/// seal preimage never disagree.
+const fn step_complete_outcome_byte(
+    steps: u32,
+    total_events: u32,
+    final_marking: u64,
+    terminal_marking: u64,
+) -> u8 {
+    seal_outcome_byte(
+        &ReportOutcome::Complete,
+        steps,
+        total_events,
+        final_marking,
+        terminal_marking,
+    )
 }
 
 /// Body of [`ctt_session_seal`] (v2 errno values; see [`ctt_session_new_impl`]).
@@ -870,18 +1037,21 @@ unsafe fn ctt_session_seal_impl(
     // Same out-pointer span law as [`ctt_session_step`] (T13/SK6-F2),
     // covering both the digest buffer and the 4-byte `out_len` word. v2:
     // distinct ERR_OOB_WRITE.
-    if out_span_oob(out_buf, out_cap as usize) || out_span_oob(out_len.cast(), 4) {
+    // Only the DIGEST_LEN bytes actually written are span-checked.
+    if out_span_oob(out_buf, DIGEST_LEN) || out_span_oob(out_len.cast(), 4) {
         return ERR_OOB_WRITE;
     }
     let preimage = with_table(|t| match resolve(t, handle) {
         Err(code) => Err(code),
         Ok(slot) => t.slots[slot].session.as_ref().map_or(Err(ERR_BAD_HANDLE), |s| {
             let summary = s.finish();
-            let outcome_byte = match summary.outcome {
-                ReportOutcome::Incomplete => 0u8,
-                ReportOutcome::Complete => 1,
-                ReportOutcome::Faulted(_) => 2,
-            };
+            let outcome_byte = seal_outcome_byte(
+                &summary.outcome,
+                summary.steps_executed,
+                summary.events_total as u32,
+                summary.final_marking,
+                s.terminal_marking(),
+            );
             let violation_byte = match summary.outcome {
                 ReportOutcome::Faulted(ref e) => violation_code(e),
                 _ => violation::NONE,
@@ -892,12 +1062,12 @@ unsafe fn ctt_session_seal_impl(
                 summary.final_marking,
                 outcome_byte,
                 violation_byte,
-                // TODO(plan W-ABI2 item 2: build-time module digest) — the
-                // spliced digest is not yet threaded by the build pipeline;
-                // until then this is the disclosed all-zero
-                // "not yet attested" state (see `CTT_MODULE_DIGEST`).
-                // The digest PARAMETER is the v2 surface.
-                &CTT_MODULE_DIGEST,
+                // W-ABI2 item 2: the digest is spliced post-link by
+                // `ctt-splice-digest` (Justfile splice recipe); an unspliced
+                // build reads the disclosed all-zero "not yet attested"
+                // state. Volatile read keeps the splice visible (see
+                // `module_digest`).
+                &module_digest(),
             ))
         }),
     });
@@ -909,12 +1079,13 @@ unsafe fn ctt_session_seal_impl(
     #[cfg(feature = "ledger")]
     {
         let digest = blake3::hash(&preimage);
-        // JUSTIFICATION: out_cap >= DIGEST_LEN checked above.
-        #[allow(clippy::cast_sign_loss)]
-        let out = core::slice::from_raw_parts_mut(out_buf, out_cap as usize);
+        // JUSTIFICATION: out_cap >= DIGEST_LEN checked above; only the
+        // digest-length prefix is claimed as `&mut`.
+        let out = core::slice::from_raw_parts_mut(out_buf, DIGEST_LEN);
         // blake3 1.8: `Hash::as_bytes()` returns the fixed 32-byte digest.
-        out[..DIGEST_LEN].copy_from_slice(digest.as_bytes());
-        *out_len = DIGEST_LEN as u32;
+        out.copy_from_slice(digest.as_bytes());
+        // Host `*mut u32` carries no alignment guarantee.
+        out_len.write_unaligned(DIGEST_LEN as u32);
         OK
     }
     #[cfg(not(feature = "ledger"))]
@@ -984,6 +1155,131 @@ mod tests {
         });
     }
 
+    // -- ABI refusals (null / undersize / stale; real calls, no doubles) -------
+
+    const BAD_HANDLE: u64 = encode_handle(MAX_SESSIONS - 1, 0xDEAD);
+
+    #[test]
+    fn session_new_null_pointers_are_refused() {
+        let mut h = 0u64;
+        let buf = [0u8; 16];
+        unsafe {
+            assert_eq!(ctt_session_new(core::ptr::null(), 0, &mut h), abi_map(ERR_NULL_PTR));
+            assert_eq!(ctt_session_new(core::ptr::null(), 16, &mut h), abi_map(ERR_NULL_PTR));
+            assert_eq!(
+                ctt_session_new(buf.as_ptr(), 16, core::ptr::null_mut()),
+                abi_map(ERR_NULL_PTR)
+            );
+        }
+        assert_eq!(h, 0, "handle untouched on refusal");
+    }
+
+    #[test]
+    fn session_new_short_and_malformed_buffers_are_refused_without_slot() {
+        let mut h = 0u64;
+        let short = [0u8; 3];
+        let mut bad_magic = [0u8; 16];
+        bad_magic[..4].copy_from_slice(b"XXXX");
+        let mut truncated = [0u8; 16];
+        truncated[..4].copy_from_slice(b"CTTG");
+        truncated[4] = 1;
+        truncated[6] = 200; // declares 200 model bytes, none present
+        unsafe {
+            assert_eq!(ctt_session_new(short.as_ptr(), 3, &mut h), ERR_TRUNCATED);
+            assert_eq!(ctt_session_new(bad_magic.as_ptr(), 16, &mut h), ERR_BAD_MAGIC);
+            assert_eq!(ctt_session_new(truncated.as_ptr(), 16, &mut h), ERR_TRUNCATED);
+            // Zero length with a non-null pointer is a short buffer, not a read.
+            assert_eq!(ctt_session_new(short.as_ptr(), 0, &mut h), ERR_TRUNCATED);
+        }
+        assert_eq!(h, 0);
+        with_table(|t| assert_eq!(t.occupied, 0));
+    }
+
+    #[test]
+    fn session_attach_refuses_null_empty_misaligned_and_stale() {
+        let words = [0u8; 8];
+        let ragged = [0u8; 9];
+        unsafe {
+            assert_eq!(ctt_session_attach(BAD_HANDLE, core::ptr::null(), 8), ERR_NULL_PTR);
+            assert_eq!(ctt_session_attach(BAD_HANDLE, core::ptr::null(), 0), ERR_NULL_PTR);
+            assert_eq!(ctt_session_attach(BAD_HANDLE, words.as_ptr(), 0), ERR_STREAM_EMPTY);
+            assert_eq!(ctt_session_attach(BAD_HANDLE, ragged.as_ptr(), 9), ERR_STREAM_ALIGNMENT);
+            assert_eq!(ctt_session_attach(BAD_HANDLE, words.as_ptr(), 8), ERR_BAD_HANDLE);
+            assert_eq!(ctt_session_attach(u64::MAX, words.as_ptr(), 8), ERR_BAD_HANDLE);
+        }
+    }
+
+    #[test]
+    fn session_step_refuses_null_undersize_and_stale_without_writing() {
+        let mut out = [0xAAu8; STEP_STATUS_LEN];
+        unsafe {
+            assert_eq!(ctt_session_step(BAD_HANDLE, 1, core::ptr::null_mut(), 64), ERR_NULL_PTR);
+            assert_eq!(ctt_session_step(BAD_HANDLE, 1, out.as_mut_ptr(), 0), ERR_CAP_TOO_SMALL);
+            assert_eq!(
+                ctt_session_step(BAD_HANDLE, 1, out.as_mut_ptr(), (STEP_STATUS_LEN - 1) as u32),
+                ERR_CAP_TOO_SMALL
+            );
+            assert_eq!(
+                ctt_session_step(BAD_HANDLE, 1, out.as_mut_ptr(), STEP_STATUS_LEN as u32),
+                ERR_BAD_HANDLE
+            );
+        }
+        assert_eq!(out, [0xAAu8; STEP_STATUS_LEN], "buffer untouched on refusal");
+    }
+
+    #[test]
+    fn session_seal_refuses_null_undersize_and_stale_without_writing() {
+        let mut out = [0xAAu8; DIGEST_LEN];
+        let mut len = 0xFFFF_FFFFu32;
+        unsafe {
+            assert_eq!(
+                ctt_session_seal(BAD_HANDLE, core::ptr::null_mut(), 32, &mut len),
+                ERR_NULL_PTR
+            );
+            assert_eq!(
+                ctt_session_seal(BAD_HANDLE, out.as_mut_ptr(), 32, core::ptr::null_mut()),
+                ERR_NULL_PTR
+            );
+            assert_eq!(
+                ctt_session_seal(BAD_HANDLE, out.as_mut_ptr(), (DIGEST_LEN - 1) as u32, &mut len),
+                ERR_CAP_TOO_SMALL
+            );
+            assert_eq!(
+                ctt_session_seal(BAD_HANDLE, out.as_mut_ptr(), DIGEST_LEN as u32, &mut len),
+                ERR_BAD_HANDLE
+            );
+        }
+        assert_eq!(out, [0xAAu8; DIGEST_LEN]);
+        assert_eq!(len, 0xFFFF_FFFF);
+    }
+
+    // Pure span-law tests (no global bound mutation: other tests in this
+    // binary install the process-wide bound).
+    #[test]
+    fn span_law_is_exclusive_end_and_overflow_safe() {
+        assert!(!span_oob_with(0, usize::MAX, 8), "no bound: never OOB");
+        assert!(!span_oob_with(100, 90, 10), "span ending exactly at end is in bounds");
+        assert!(span_oob_with(100, 90, 11), "one byte past end is OOB");
+        assert!(span_oob_with(100, usize::MAX, 2), "overflow is OOB");
+    }
+
+    #[test]
+    fn written_length_not_advertised_cap_decides_oob() {
+        // Buffer ends exactly at the bound; host advertises a huge cap.
+        let end = 1000;
+        let ptr = end - STEP_STATUS_LEN;
+        assert!(!span_oob_with(end, ptr, STEP_STATUS_LEN), "written span fits");
+        assert!(span_oob_with(end, ptr, 4096), "advertised cap would have refused");
+        let dptr = end - DIGEST_LEN;
+        assert!(!span_oob_with(end, dptr, DIGEST_LEN));
+    }
+
+    #[test]
+    fn drop_of_stale_or_forged_handle_is_bad_handle() {
+        assert_eq!(ctt_session_drop(BAD_HANDLE), ERR_BAD_HANDLE);
+        assert_eq!(ctt_session_drop(u64::MAX), ERR_BAD_HANDLE);
+    }
+
     // -- status codes ---------------------------------------------------------
 
     #[test]
@@ -1006,7 +1302,9 @@ mod tests {
             ERR_OOB_READ,
             ERR_OOB_WRITE,
             ERR_DEFERRED_HEAP,
+            ERR_SESSION_TERMINAL,
         ];
+        assert_eq!(ERR_SESSION_TERMINAL, 17);
         assert_eq!(ERR_OOB_READ, 14);
         assert_eq!(ERR_OOB_WRITE, 15);
         assert_eq!(ERR_DEFERRED_HEAP, 16);
@@ -1040,8 +1338,8 @@ mod tests {
     /// attestation.
     #[test]
     fn ctt_module_digest_is_zero_until_splice_lands() {
-        assert_eq!(CTT_MODULE_DIGEST, [0u8; MODULE_DIGEST_LEN]);
-        assert_eq!(CTT_MODULE_DIGEST.len(), MODULE_DIGEST_LEN);
+        assert_eq!(module_digest(), [0u8; MODULE_DIGEST_LEN]);
+        assert_eq!(&CTT_MODULE_DIGEST_SLOT.marker, b"CTTDIGv1");
     }
 
     // The probe pins the compiled ABI version; one build compiles one
@@ -1063,6 +1361,31 @@ mod tests {
     }
 
     // -- record encoding ------------------------------------------------------
+
+    /// SX8-F1 on the real seal path: a lawful-but-truncated `Complete`
+    /// (short of the terminal marking or of total events) seals as Incomplete.
+    #[test]
+    fn seal_outcome_byte_downgrades_truncated_complete() {
+        let c = ReportOutcome::Complete;
+        assert_eq!(seal_outcome_byte(&c, 3, 3, 1 << 3, 1 << 3), 1);
+        assert_eq!(seal_outcome_byte(&c, 3, 3, 1 << 2, 1 << 3), 0, "short of terminal marking");
+        assert_eq!(seal_outcome_byte(&c, 2, 3, 1 << 3, 1 << 3), 0, "steps != total_events");
+        assert_eq!(seal_outcome_byte(&ReportOutcome::Incomplete, 3, 3, 1 << 3, 1 << 3), 0);
+    }
+
+    /// Step-status and seal lanes share one outcome decision.
+    #[test]
+    fn step_status_and_seal_outcome_bytes_agree() {
+        let cases: [(u32, u32, u64, u64); 4] =
+            [(3, 3, 1 << 3, 1 << 3), (3, 3, 1 << 2, 1 << 3), (2, 3, 1 << 3, 1 << 3), (0, 0, 0, 0)];
+        for (s, n, fm, tm) in cases {
+            assert_eq!(
+                step_complete_outcome_byte(s, n, fm, tm),
+                seal_outcome_byte(&ReportOutcome::Complete, s, n, fm, tm)
+            );
+        }
+        assert_eq!(step_complete_outcome_byte(3, 3, 1 << 2, 1 << 3), 0);
+    }
 
     #[cfg(not(feature = "guest-abi-v1"))]
     #[test]

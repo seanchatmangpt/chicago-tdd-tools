@@ -900,6 +900,22 @@ mod tests {
     }
 
     #[test]
+    fn test_common_redactions_scrub_secrets_and_spare_other_fields() {
+        let mut data = serde_json::json!({
+            "id": "uuid-1", "token": "tok-abc", "password": "hunter2", "message": "keep"
+        });
+        SnapshotAssert::apply_redactions(&mut data, &SnapshotAssert::common_redactions());
+        assert_eq!(data["id"], serde_json::json!("[UUID]"));
+        assert_eq!(data["token"], serde_json::json!("[TOKEN]"));
+        assert_eq!(data["password"], serde_json::json!("[PASSWORD]"));
+        assert_eq!(data["message"], serde_json::json!("keep"));
+        // Negative: an unredacted copy still carries the secret.
+        let raw = serde_json::json!({"password": "hunter2"});
+        assert!(raw.to_string().contains("hunter2"));
+        assert!(!data.to_string().contains("hunter2"));
+    }
+
+    #[test]
     #[cfg(feature = "snapshot-testing")]
     fn test_redaction_array_numeric_index_still_works() {
         // Regression guard: the wildcard fallback added for field-name

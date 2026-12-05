@@ -72,7 +72,10 @@ impl TickCounter {
     fn read_ticks() -> u64 {
         #[cfg(target_arch = "x86_64")]
         {
-            // SAFETY: RDTSC is safe on x86_64 - it's a read-only instruction
+            // SAFETY: this block is compiled only when target_arch = "x86_64", where the
+            // RDTSC instruction exists in every supported CPU. `_rdtsc` reads the
+            // time-stamp counter into a register: no memory access, no side effects,
+            // no preconditions on caller state.
             #[allow(unsafe_code)]
             unsafe {
                 std::arch::x86_64::_rdtsc()
@@ -81,7 +84,10 @@ impl TickCounter {
         #[cfg(target_arch = "aarch64")]
         {
             // ARM64: Use CNTVCT_EL0 (Virtual Count Register)
-            // SAFETY: Reading CNTVCT_EL0 is safe - it's a read-only register
+            // SAFETY: compiled only when target_arch = "aarch64". `mrs cntvct_el0` reads
+            // the virtual counter into a general register; EL0 access is permitted by
+            // the OS on supported targets. It touches no memory (`nomem`), no stack
+            // (`nostack`), and writes only the `out(reg)` operand.
             let val: u64;
             #[allow(unsafe_code)]
             unsafe {
@@ -420,9 +426,10 @@ where
     const PERCENTILE_95: u8 = 95;
     const PERCENTILE_99: u8 = 99;
 
-    #[allow(clippy::cast_possible_truncation)]
-    // u64 to usize - iterations won't exceed usize::MAX in practice
-    let mut tick_samples = Vec::with_capacity(iterations as usize);
+    // Bounded pre-allocation: caller-controlled `iterations` must not drive a huge reserve
+    const MAX_PREALLOC: u64 = 1 << 20;
+    let mut tick_samples =
+        Vec::with_capacity(usize::try_from(iterations.min(MAX_PREALLOC)).unwrap_or(0));
 
     // Warmup
     for _ in 0..BENCHMARK_WARMUP_ITERATIONS {
@@ -689,5 +696,54 @@ mod tests {
         assert_eq!(result, 42);
         // ticks is u64, so it's always >= 0 - no need to check
         assert!(ticks < u64::MAX); // Just verify it's a valid value
+    }
+
+    #[test]
+    fn test_benchmark_zero_iterations_yields_empty_result() {
+        let result = benchmark("noop", 0, || 1);
+        assert_eq!(result.operation, "noop");
+        assert_eq!(result.iterations, 0);
+        assert_eq!(result.total_ticks, 0);
+        assert_eq!(result.max_ticks, 0);
+        assert!(result.avg_ticks.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn test_benchmark_statistics_are_ordered_and_consistent() {
+        let result = benchmark("sum", 200, || (0..64u64).fold(0u64, u64::wrapping_add));
+        assert_eq!(result.iterations, 200);
+        assert!(result.min_ticks <= result.p50_ticks);
+        assert!(result.p50_ticks <= result.p95_ticks);
+        assert!(result.p95_ticks <= result.p99_ticks);
+        assert!(result.p99_ticks <= result.max_ticks);
+        #[allow(clippy::cast_precision_loss)]
+        let expected_avg = result.total_ticks as f64 / 200.0;
+        assert!((result.avg_ticks - expected_avg).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_benchmark_result_format_and_budget_flags_round_trip() {
+        let fast = BenchmarkResult {
+            operation: "fast".to_string(),
+            iterations: 10,
+            total_ticks: 40,
+            avg_ticks: 4.0,
+            min_ticks: 1,
+            max_ticks: 8,
+            p50_ticks: 4,
+            p95_ticks: 8,
+            p99_ticks: 8,
+        };
+        assert!(fast.meets_hot_path_budget());
+        assert!(fast.p95_meets_hot_path_budget());
+        let text = fast.format();
+        assert!(text.contains("Operation: fast"));
+        assert!(text.contains("Hot path compliant: YES"));
+
+        let slow =
+            BenchmarkResult { avg_ticks: 1000.0, p95_ticks: HOT_PATH_TICK_BUDGET + 1, ..fast };
+        assert!(!slow.meets_hot_path_budget());
+        assert!(!slow.p95_meets_hot_path_budget());
+        assert!(slow.format().contains("Hot path compliant: NO"));
     }
 }

@@ -207,6 +207,7 @@ impl ColdPathConfig {
 /// # Example
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::validation::thermal::{HotPathTest, HotPathConfig};
 ///
 /// let mut config = HotPathConfig::new();
@@ -217,10 +218,11 @@ impl ColdPathConfig {
 ///     42
 /// });
 ///
-/// assert!(result.is_ok());
-/// let (value, ticks) = result.unwrap();
+/// let (value, ticks) = result?;
 /// assert_eq!(value, 42);
 /// assert!(ticks >= 0);
+/// # Ok(())
+/// # }
 /// ```
 pub struct HotPathTest {
     config: HotPathConfig,
@@ -483,6 +485,66 @@ mod tests {
 
         let custom = ColdPathConfig::with_timeout(60_000);
         assert_eq!(custom.timeout_ms, 60_000);
+    }
+
+    fn heavy_work() -> u64 {
+        let mut acc = 0u64;
+        for i in 0..2_000_000u64 {
+            acc = std::hint::black_box(acc.wrapping_add(i));
+        }
+        acc
+    }
+
+    #[test]
+    fn test_hot_path_budget_exceeded_is_typed_error() {
+        let test = HotPathTest::new(HotPathConfig { max_ticks: 0, ..HotPathConfig::relaxed() });
+        match test.run(heavy_work) {
+            Err(ThermalTestError::TickBudgetExceeded { actual, budget }) => {
+                assert_eq!(budget, 0);
+                assert!(actual > 0, "measured ticks must be positive");
+            }
+            Err(other) => panic!("wrong error variant: {other}"),
+            Ok((_, ticks)) => panic!("zero budget must reject heavy work, got {ticks} ticks"),
+        }
+    }
+
+    #[test]
+    fn test_warm_path_budget_exceeded_is_typed_error() {
+        let test = WarmPathTest::new(WarmPathConfig { max_ticks: 0, ..WarmPathConfig::relaxed() });
+        let err = test.run(heavy_work).err();
+        assert!(matches!(err, Some(ThermalTestError::TickBudgetExceeded { budget: 0, .. })));
+    }
+
+    #[test]
+    fn test_warm_path_generous_budget_returns_value_and_ticks() {
+        let test =
+            WarmPathTest::new(WarmPathConfig { max_ticks: u64::MAX, ..WarmPathConfig::relaxed() });
+        let (value, ticks) = test.run_assert(heavy_work);
+        assert_eq!(value, (0..2_000_000u64).sum::<u64>());
+        assert!(ticks > 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Hot path test failed")]
+    fn test_hot_path_run_assert_panics_on_violation() {
+        let test = HotPathTest::new(HotPathConfig { max_ticks: 0, ..HotPathConfig::relaxed() });
+        let _ = test.run_assert(heavy_work);
+    }
+
+    #[test]
+    #[should_panic(expected = "Warm path test failed")]
+    fn test_warm_path_run_assert_panics_on_violation() {
+        let test = WarmPathTest::new(WarmPathConfig { max_ticks: 0, ..WarmPathConfig::relaxed() });
+        let _ = test.run_assert(heavy_work);
+    }
+
+    #[test]
+    fn test_cold_path_timeout_round_trips_and_never_rejects() {
+        let test = ColdPathTest::new(ColdPathConfig::with_timeout(123));
+        assert_eq!(test.timeout_ms(), 123);
+        let (value, ticks) = test.run(heavy_work);
+        assert_eq!(value, (0..2_000_000u64).sum::<u64>());
+        assert!(ticks > 0);
     }
 
     #[test]

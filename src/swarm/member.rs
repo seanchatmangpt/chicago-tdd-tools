@@ -157,7 +157,7 @@ impl SwarmMember {
         if self.state != MemberState::Alive {
             return Err(SwarmError::MemberNotAlive(self.state));
         }
-        self.current_tasks += 1;
+        self.current_tasks = self.current_tasks.saturating_add(1);
         if self.current_tasks >= self.capacity {
             self.state = MemberState::Busy;
         }
@@ -189,11 +189,10 @@ impl SwarmMember {
     }
 
     /// Update reputation
-    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // Reputation is bounded 0-100, so conversions are safe
     pub fn update_reputation(&mut self, delta: i32) {
-        let rep_as_i32 = self.reputation as i32;
-        let new_rep = (rep_as_i32 + delta).clamp(0, 100);
-        self.reputation = new_rep as u32;
+        // i64 arithmetic: a out-of-range public `reputation` or extreme `delta` cannot overflow.
+        let new_rep = (i64::from(self.reputation).saturating_add(i64::from(delta))).clamp(0, 100);
+        self.reputation = u32::try_from(new_rep).unwrap_or(100);
     }
 }
 

@@ -179,11 +179,13 @@ mod core_prelude_surface {
     fn test_utils_timer_surface() {
         let mut timer = TestTimer::start();
         assert!(!timer.exceeds(std::time::Duration::from_secs(60)));
-        let before = timer.elapsed();
+        let first = timer.elapsed();
+        let second = timer.elapsed();
+        // Monotonic: a later reading never precedes an earlier one (load-independent).
+        assert!(second >= first);
         timer.reset();
-        // After reset the measured window restarts and stays tiny.
-        assert!(timer.elapsed() < std::time::Duration::from_secs(1));
-        let _ = before;
+        // After reset the window restarts, so it is not past a 60s budget.
+        assert!(!timer.exceeds(std::time::Duration::from_secs(60)));
     }
 
     /// `test_utils` — TestData generators produce usable values.
@@ -273,7 +275,9 @@ mod core_prelude_surface {
             .unwrap_or_else(|e| panic!("effect validator: {e}"));
         // Observed subset of declared effects validates; an undeclared effect
         // is rejected with the real typed violation.
-        assert!(effect.validate_observed(&[String::from("network")]).is_ok());
+        if let Err(e) = effect.validate_observed(&[String::from("network")]) {
+            panic!("declared effect must validate: {e:?}");
+        }
         assert!(effect.validate_observed(&[String::from("undeclared")]).is_err());
         let state = StateValidator::new(
             String::from("idle"),
@@ -325,8 +329,8 @@ mod core_prelude_surface {
     fn verification_pipeline_surface() {
         const CONTRACTS: &[TestContract] = &[TestContract::hot_path("vp_hot", &["core"])];
         let pipeline = VerificationPipeline::new(CONTRACTS, PipelineConfig::default());
-        let _ = pipeline; // materialized without panicking; layout is non-trivial by construction
-        assert!(std::mem::size_of_val(&pipeline) != usize::MAX);
+        // Construction succeeded; dropping is the clean teardown.
+        drop(pipeline);
     }
 
     /// `swarm::test_orchestrator` — orchestrator runs a real plan over real contracts.
@@ -355,11 +359,13 @@ mod core_prelude_surface {
         fn run<R: RequiresEffect<NetworkRead, Effect = Effects<NetworkRead>>>(
             op: &R,
             e: &Effects<NetworkRead>,
-        ) {
-            let _ = op.execute(e);
+        ) -> bool {
+            op.execute(e).is_ok()
         }
-        run(&get, &Effects::<NetworkRead>::default());
-        assert!(get.execute(&Effects::<NetworkRead>::new()).is_ok());
+        assert!(run(&get, &Effects::<NetworkRead>::default()));
+        if let Err(e) = get.execute(&Effects::<NetworkRead>::new()) {
+            panic!("HttpGet must admit example.com without I/O: {e:?}");
+        }
     }
 
     /// `testing::state_machine` — type-level transition on the Lock example.

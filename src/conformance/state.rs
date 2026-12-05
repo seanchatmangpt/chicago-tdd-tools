@@ -47,6 +47,14 @@ pub struct StateSpace {
 
 const DEFAULT_MAX_MARKINGS: usize = 200_000;
 
+/// Maximum transitions: `enabled_mask` holds one bit per transition in a `u64`.
+const MAX_TRANSITIONS: usize = 64;
+
+/// Splits a packed transition word into `(pre, post)` 16-bit masks.
+const fn split_word(word: u64) -> (u64, u64) {
+    (word & 0xFFFF, (word >> 16) & 0xFFFF)
+}
+
 impl StateSpace {
     /// Builds a state space engine.
     ///
@@ -54,7 +62,9 @@ impl StateSpace {
     /// [`ConformanceError::TooManyPlaces`] when the net declares more than 64
     /// places, or [`ConformanceError::ForbiddenBit`] (as the existing typed
     /// carrier for mask/marking intersection) when the initial marking
-    /// already intersects the caller-supplied forbidden mask.
+    /// already intersects the caller-supplied forbidden mask, or
+    /// [`ConformanceError::ModelTooLarge`] when the net has more than 64
+    /// transitions (`enabled_mask` holds one bit per transition).
     pub fn new(
         net: CompiledNet,
         initial: Marking64,
@@ -62,6 +72,13 @@ impl StateSpace {
     ) -> Result<Self, ConformanceError> {
         if u64::from(net.places) > 64 {
             return Err(ConformanceError::TooManyPlaces { limit: 64 });
+        }
+        // `enabled_mask` packs one bit per transition into a u64.
+        if net.words.len() > MAX_TRANSITIONS {
+            return Err(ConformanceError::ModelTooLarge {
+                found: net.words.len(),
+                limit: MAX_TRANSITIONS,
+            });
         }
         let place_bits = place_mask(net.places);
         if initial.0 & !place_bits != 0 {
@@ -75,14 +92,8 @@ impl StateSpace {
         if initial.0 & forbidden_mask != 0 {
             return Err(ConformanceError::ForbiddenBit {
                 step: 0,
-                // JUSTIFICATION: the ForbiddenBit error fields are u16 by
-                // the shared error vocabulary; masks in this module's tests
-                // and callers are 16-bit place masks, so the narrowing is
-                // the documented diagnostic width, not silent data loss.
-                #[allow(clippy::cast_possible_truncation)]
-                marking: initial.0 as u16,
-                #[allow(clippy::cast_possible_truncation)]
-                mask: forbidden_mask as u16,
+                marking: initial.0,
+                mask: forbidden_mask,
             });
         }
         Ok(Self { net, initial, forbidden_mask, max_markings: DEFAULT_MAX_MARKINGS })
@@ -135,8 +146,7 @@ impl StateSpace {
             .words
             .get(usize::from(tid))
             .ok_or(ConformanceError::Undeclared { step: 0, tid })?;
-        let pre = word & 0xFFFF;
-        let post = word >> 16;
+        let (pre, post) = split_word(word);
         if m.0 & pre != pre {
             return Err(ConformanceError::TraceMalformed { len: 0 });
         }
@@ -144,12 +154,8 @@ impl StateSpace {
         if successor.0 & self.forbidden_mask != 0 {
             return Err(ConformanceError::ForbiddenBit {
                 step: 0,
-                // JUSTIFICATION: see StateSpace::new — the diagnostic fields
-                // are u16 by the shared error vocabulary.
-                #[allow(clippy::cast_possible_truncation)]
-                marking: successor.0 as u16,
-                #[allow(clippy::cast_possible_truncation)]
-                mask: self.forbidden_mask as u16,
+                marking: successor.0,
+                mask: self.forbidden_mask,
             });
         }
         Ok(successor)
@@ -178,8 +184,8 @@ impl StateSpace {
                 }
                 // Fire without the forbidden gate: forbidden successors are
                 // still reachable states, they just must be *reported*.
-                let word = self.net.words[tid];
-                let successor = Marking64((m.0 ^ (word & 0xFFFF)) | (word >> 16));
+                let (pre, post) = split_word(self.net.words[tid]);
+                let successor = Marking64((m.0 ^ pre) | post);
                 if visited.insert(successor) {
                     if visited.len() > self.max_markings {
                         return Err(ConformanceError::ModelTooLarge {
@@ -243,7 +249,8 @@ impl StateSpace {
                 if enabled & (1u64 << tid) == 0 {
                     continue;
                 }
-                let successor = Marking64((m.0 ^ (word & 0xFFFF)) | (word >> 16));
+                let (pre, post) = split_word(word);
+                let successor = Marking64((m.0 ^ pre) | post);
                 if visited.insert(successor) {
                     if visited.len() > self.max_markings {
                         return Err(ConformanceError::ModelTooLarge {
@@ -507,6 +514,24 @@ mod tests {
         let err = StateSpace::new(net, Marking64(0b010), 0b010)
             .expect_err("initial marking intersects the forbidden mask");
         assert!(matches!(err, ConformanceError::ForbiddenBit { .. }));
+    }
+
+    #[test]
+    fn constructor_rejects_more_than_64_transitions() {
+        let at_limit = CompiledNet { places: 1, words: vec![0; 64], forbidden_mask: 0 };
+        assert!(StateSpace::new(at_limit, Marking64(0), 0).is_ok());
+        let over = CompiledNet { places: 1, words: vec![0; 65], forbidden_mask: 0 };
+        let err = StateSpace::new(over, Marking64(0), 0).expect_err("65 transitions overflow");
+        assert!(matches!(err, ConformanceError::ModelTooLarge { found: 65, limit: 64 }));
+    }
+
+    #[test]
+    fn postset_is_masked_to_16_bits() {
+        // Stray bits above 32 in the word must not leak into the successor.
+        let word = (0xFFFFu64 << 48) | (0b10 << 16) | 0b01;
+        let net = CompiledNet { places: 2, words: vec![word], forbidden_mask: 0 };
+        let ss = StateSpace::new(net, Marking64(0b01), 0).expect("valid");
+        assert_eq!(ss.try_fire(Marking64(0b01), 0).expect("enabled"), Marking64(0b10));
     }
 
     #[test]

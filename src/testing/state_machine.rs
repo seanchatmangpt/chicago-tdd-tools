@@ -500,6 +500,32 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[test]
+    fn test_generated_schedule_is_a_valid_state_chain() {
+        let schedules = ScheduleGenerator::new(2).generate();
+        assert_eq!(schedules.len(), 2);
+        let linear = &schedules[1];
+        assert_eq!(linear.len(), 2);
+        // Each step starts where the previous ended; path returns to start.
+        let steps = linear.steps();
+        assert_eq!(steps[0].to_state, steps[1].from_state);
+        assert_eq!(steps[1].to_state, steps[0].from_state);
+        assert!(linear.format().contains("Locked -> Unlocked"));
+
+        // Depth 0 clamps to the empty schedule only
+        assert_eq!(ScheduleGenerator::new(0).generate().len(), 1);
+    }
+
+    #[test]
+    fn test_model_checker_reports_counterexample_for_broken_invariant() {
+        let checker = ModelChecker::new(2);
+        let result = checker.check_invariant(|s| s.is_empty());
+        assert!(matches!(
+            result,
+            Err(StateMachineError::InvariantViolated { schedule_index: 1, schedule_length: 2, .. })
+        ));
+    }
+
     // Example of compile-time enforcement:
     // This would NOT compile (uncomment to verify):
     // #[test]

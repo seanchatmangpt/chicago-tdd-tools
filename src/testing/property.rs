@@ -55,7 +55,7 @@ impl<const MAX_ITEMS: usize, const MAX_DEPTH: usize> PropertyTestGenerator<MAX_I
         // Use compile-time constant MAX_ITEMS
         #[allow(clippy::cast_possible_truncation)]
         // Property test - truncation acceptable for test data generation
-        let num_items = (rng.next() as usize % MAX_ITEMS) + 1;
+        let num_items = (rng.next() as usize % MAX_ITEMS.max(1)) + 1;
 
         for i in 0..num_items {
             let key = format!("key_{i}");
@@ -306,6 +306,26 @@ mod property_tests {
         let data = generator.generate_test_data();
         assert!(!data.is_empty());
         assert!(data.len() <= 10); // Should respect MAX_ITEMS
+    }
+
+    #[test]
+    fn test_zero_max_items_generates_single_item_without_div_by_zero() {
+        let mut generator: PropertyTestGenerator<0, 3> = PropertyTestGenerator::new();
+        let data = generator.generate_test_data();
+        assert_eq!(data.len(), 1, "MAX_ITEMS=0 clamps to one item");
+        assert!(data.contains_key("key_0"));
+    }
+
+    #[test]
+    fn test_property_all_data_valid_round_trip_and_negative() {
+        let mut generator: PropertyTestGenerator<4, 2> = PropertyTestGenerator::new().with_seed(7);
+        assert!(property_all_data_valid(&mut generator, 25, |d| {
+            !d.is_empty() && d.len() <= 4 && d.keys().all(|k| k.starts_with("key_"))
+        }));
+        assert_eq!(generator.test_counter(), 7 + 25, "each run advances the seed once");
+        // Negative: a validator no dataset satisfies is rejected on the first run.
+        assert!(!property_all_data_valid(&mut generator, 25, |d| d.is_empty()));
+        assert_eq!(generator.test_counter(), 7 + 26, "short-circuits after first failure");
     }
 
     #[test]

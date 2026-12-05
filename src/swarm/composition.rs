@@ -103,7 +103,7 @@ impl OperationChain {
             self.is_completed = true;
             return false;
         }
-        if self.current_step < self.steps.len() - 1 {
+        if self.current_step.saturating_add(1) < self.steps.len() {
             self.current_step += 1;
             true
         } else {

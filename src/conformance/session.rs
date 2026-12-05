@@ -28,6 +28,10 @@
 //!
 //!   * bits `7:0`   : activity id (verb); matched against transition `tid`
 //!   * bits `15:8`  : tick — must be exactly `prev_tick + 1 (mod 256)`
+//!     (modular: after 255 the next lawful tick is 0). Classification uses
+//!     the half-range rule on `d = tick - prev (mod 256)`: `d == 1` lawful;
+//!     `2..=127` forward jump is `Skipped`; `d == 0` (repeat), `129..=255`
+//!     (backward) and the ambiguous `d == 128` are `OutOfOrder`.
 //!
 //! # Model-relative trajectory identity
 //!
@@ -38,10 +42,13 @@
 //!
 //! # Step semantics (P3)
 //!
-//! One event word is consumed per step through the branchless PN64 step
-//! ([`super::pn64::step_branchless`]) scanned over every transition with
-//! constant-time (`ct_eq`) selection of the committed word — no branch,
-//! lookup, or early exit depends on event values. Violations are classified
+//! One event word is consumed per step. Lane selection scans every
+//! transition with constant-time (`ct_eq`) folds — that scan has no branch,
+//! lookup, or early exit depending on event values — and the commit goes
+//! through the branchless PN64 step ([`super::pn64::step_branchless`]).
+//! The per-step classification around it (tick order, undeclared, not
+//! enabled, forbidden bit) is explicit and branches on event values, so the
+//! step as a whole is NOT constant-time. Violations are classified
 //! exactly and latch the session into [`Phase::Faulted`]; a faulted session
 //! is frozen (marking, cursor, and tick never advance again).
 //!
@@ -237,7 +244,8 @@ impl ConformanceSession {
     ///
     /// # Errors
     ///
-    /// [`ConformanceError::TraceMalformed`] when `words.is_empty()` or the
+    /// [`ConformanceError::TraceMalformed`] when `words.is_empty()`, when
+    /// `words.len() > u32::MAX` (the step counter is `u32`), or the
     /// session is already in a terminal phase (`Complete`/`Faulted`).
     pub fn attach_stream(&mut self, words: &[u64]) -> ConformanceResult<()> {
         if matches!(self.phase, Phase::Complete | Phase::Faulted(_)) {
@@ -245,6 +253,10 @@ impl ConformanceSession {
         }
         if words.is_empty() {
             return Err(ConformanceError::TraceMalformed { len: 0 });
+        }
+        // The step counter is u32: a longer stream could overflow it.
+        if u32::try_from(words.len()).is_err() {
+            return Err(ConformanceError::TraceMalformed { len: words.len() });
         }
         self.stream = words.to_vec();
         self.cursor = 0;
@@ -279,8 +291,10 @@ impl ConformanceSession {
         match self.phase {
             Phase::Faulted(ref e) => return YieldStatus::Violation(e.clone()),
             Phase::Complete => return YieldStatus::Complete(self.report(ReportOutcome::Complete)),
-            // Idle / Running / Yielded all (re)enter the replay loop; a
-            // Yielded session resumed via step_budget behaves like resume.
+            // Idle / Yielded (re)enter the replay loop; a Yielded session
+            // resumed via step_budget behaves like resume. The session never
+            // latches `Phase::Running`; a caller-constructed one is treated
+            // like Idle.
             _ => {}
         }
 
@@ -294,7 +308,9 @@ impl ConformanceSession {
             match self.classify_and_commit(word) {
                 Ok(()) => {
                     self.cursor += 1;
-                    self.steps_done += 1;
+                    // attach_stream caps the stream at u32::MAX events, so
+                    // this cannot saturate; saturating_add is the belt.
+                    self.steps_done = self.steps_done.saturating_add(1);
                     remaining_quota -= 1;
                 }
                 Err(err) => {
@@ -389,9 +405,36 @@ impl ConformanceSession {
     /// `final_marking == terminal_marking`.
     #[must_use]
     pub fn conformance_report(&self) -> ConformanceReport {
+        self.try_conformance_report().unwrap_or_else(|_| {
+            // Internal invariant broken (a latched error with no report
+            // twin): fail closed as an unfinished, non-conforming report.
+            // `ConformanceReport::new` appends its own `Unfinished` when
+            // `steps < total_events`; supply ours only when it would not,
+            // so the report carries exactly one `Unfinished`.
+            let steps = self.steps_done as usize;
+            let total = self.stream.len();
+            let seed = if steps < total {
+                Vec::new()
+            } else {
+                vec![Deviation::Unfinished { steps_done: steps, total_events: total }]
+            };
+            ConformanceReport::new(steps, total, seed)
+        })
+    }
+
+    /// Like [`Self::conformance_report`], but surfaces a broken internal
+    /// invariant (a latched error variant with no report twin) as a typed
+    /// [`ConformanceError::BcinrValidation`] instead of fabricating a
+    /// deviation.
+    ///
+    /// # Errors
+    ///
+    /// `BcinrValidation { message: "internal invariant: ..." }` when the
+    /// session latched an error no replay path is known to produce.
+    pub fn try_conformance_report(&self) -> ConformanceResult<ConformanceReport> {
         let mut deviations = Vec::new();
         if let Phase::Faulted(err) = &self.phase {
-            deviations.push(conformance_error_deviation(err, self.steps_done));
+            deviations.push(conformance_error_deviation(err, self.steps_done)?);
         }
         if matches!(self.phase, Phase::Complete) && self.marking != self.terminal_marking {
             deviations.push(Deviation::Unfinished {
@@ -399,7 +442,7 @@ impl ConformanceSession {
                 total_events: self.stream.len(),
             });
         }
-        ConformanceReport::new(self.steps_done as usize, self.stream.len(), deviations)
+        Ok(ConformanceReport::new(self.steps_done as usize, self.stream.len(), deviations))
     }
 
     // -- internals ----------------------------------------------------------
@@ -417,13 +460,16 @@ impl ConformanceSession {
     ///
     /// Classification order (each class is checked explicitly, never
     /// inferred from a silent PN64 refusal):
-    ///   1. tick order — `OutOfOrder` when the tick repeats the previous
-    ///      tick, `Skipped` when it is anything other than `prev + 1
-    ///      (mod 256)`;
+    ///   1. tick order — accepted when the tick is `prev + 1 (mod 256)`;
+    ///      otherwise the half-range rule (`classify_tick`): `Skipped` for a
+    ///      modular forward jump of `2..=127`, `OutOfOrder` for a repeat, a
+    ///      backward step, or the ambiguous distance `128`;
     ///   2. `Undeclared` — the activity byte matches no compiled `tid`;
-    ///   3. `ForbiddenBit` — the post-fire marking intersects the mask;
-    ///   4. `Skipped` — declared and lawful-bitwise but not enabled at the
-    ///      cursor (the event is out of the model's linear order).
+    ///   3. `Skipped` — declared but not enabled at the cursor (the event is
+    ///      out of the model's linear order);
+    ///   4. `ForbiddenBit` — the post-fire marking of an enabled transition
+    ///      intersects the mask (a disabled transition has no meaningful
+    ///      post-fire marking, so it is never classified here).
     ///
     /// On any violation the session state is left bit-exact untouched; the
     /// caller latches the phase.
@@ -431,18 +477,22 @@ impl ConformanceSession {
         let activity = (word & 0xFF) as u8;
         let tick = ((word >> 8) & 0xFF) as u8;
 
-        // 1. Tick order: exact +1 mod-256 sequence.
+        // 1. Tick order: exact +1 mod-256 sequence, classified by the
+        //    half-range rule (see `classify_tick`), never by raw numeric
+        //    comparison (which misreads wraparound).
         if let Some(prev) = self.prev_tick {
-            let expected = prev.wrapping_add(1);
-            if tick == prev {
-                return Err(ConformanceError::OutOfOrder {
-                    step: self.steps_done,
-                    prev_tick: prev,
-                    tick,
-                });
-            }
-            if tick != expected {
-                return Err(ConformanceError::Skipped { step: self.steps_done });
+            match classify_tick(prev, tick) {
+                TickStep::Next => {}
+                TickStep::Ahead => {
+                    return Err(ConformanceError::Skipped { step: self.steps_done });
+                }
+                TickStep::NotAhead => {
+                    return Err(ConformanceError::OutOfOrder {
+                        step: self.steps_done,
+                        prev_tick: prev,
+                        tick,
+                    });
+                }
             }
         }
 
@@ -461,18 +511,8 @@ impl ConformanceSession {
             return Err(ConformanceError::Undeclared { step: self.steps_done, tid: activity });
         }
 
-        // 3. Forbidden-bit law on the post-fire marking of the selected lane.
-        let next_m = (pn64::marking(sel) ^ pn64::pre(sel)) | pn64::post(sel);
-        if u64::from(next_m) & (self.forbidden_mask & 0xFFFF) != 0 {
-            return Err(ConformanceError::ForbiddenBit {
-                step: self.steps_done,
-                marking: next_m,
-                mask: (self.forbidden_mask & 0xFFFF) as u16,
-            });
-        }
-
-        // 4. Branchless commit over the selected lane; a declared, lawful
-        //    lane that still refuses is out of the model's linear order.
+        // 3. Enabledness: a declared lane that is not enabled is out of the
+        //    model's linear order.
         //
         // The refusal predicate is computed from the same arithmetic
         // predicates `step_branchless` uses internally (verb match + token
@@ -488,14 +528,64 @@ impl ConformanceSession {
         let token_ok =
             pn64::ct_eq(u64::from(pn64::marking(sel) & pn64::pre(sel)), u64::from(pn64::pre(sel)));
         let fired = verb_ok & token_ok;
-        let committed = pn64::step_branchless(sel, word, self.forbidden_mask);
         if fired == 0 {
             return Err(ConformanceError::Skipped { step: self.steps_done });
         }
 
+        // 4. Forbidden-bit law on the post-fire marking of the enabled lane.
+        let next_m = (pn64::marking(sel) ^ pn64::pre(sel)) | pn64::post(sel);
+        // The marking is 16-bit (places <= 16) and `set_forbidden_mask`
+        // truncates the policy mask to 0xFFFF, so bits 16..63 of the mask
+        // are never set and the reported `mask` is the 16-bit policy mask.
+        if u64::from(next_m) & (self.forbidden_mask & 0xFFFF) != 0 {
+            return Err(ConformanceError::ForbiddenBit {
+                step: self.steps_done,
+                marking: u64::from(next_m),
+                mask: self.forbidden_mask,
+            });
+        }
+
+        let committed = pn64::step_branchless(sel, word, self.forbidden_mask);
+
         self.marking = Marking64::from(pn64::marking(committed));
         self.prev_tick = Some(tick);
         Ok(())
+    }
+}
+
+/// Classification of a tick relative to the previous tick (mod 256).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TickStep {
+    /// Exactly `prev + 1 (mod 256)`: lawful.
+    Next,
+    /// A forward jump of `2..=127` (mod 256): ticks were skipped.
+    Ahead,
+    /// Repeat (`0`), backward step (`129..=255`), or the exactly-opposite
+    /// ambiguous distance `128`: reported as `OutOfOrder`.
+    NotAhead,
+}
+
+/// Half-range rule (serial-number arithmetic, RFC 1982 style) over the
+/// modular forward distance `d = tick - prev (mod 256)`:
+///
+/// * `d == 1`          -> [`TickStep::Next`]
+/// * `2 <= d <= 127`   -> [`TickStep::Ahead`] (forward, within half range)
+/// * `d == 0`          -> [`TickStep::NotAhead`] (repeat)
+/// * `d == 128`        -> [`TickStep::NotAhead`] (ambiguous: forward and
+///   backward are equidistant, so it fails closed)
+/// * `129 <= d <= 255` -> [`TickStep::NotAhead`] (backward within half range)
+///
+/// Pure, total, allocation-free; no panics.
+///
+/// ```ignore
+/// assert_eq!(classify_tick(255, 0), TickStep::Next);
+/// assert_eq!(classify_tick(0, 128), TickStep::NotAhead);
+/// ```
+const fn classify_tick(prev: u8, tick: u8) -> TickStep {
+    match tick.wrapping_sub(prev) {
+        1 => TickStep::Next,
+        2..=127 => TickStep::Ahead,
+        _ => TickStep::NotAhead,
     }
 }
 
@@ -534,14 +624,18 @@ fn atom_count(model: &super::loader::PowlModel) -> usize {
 /// [`super::report::Deviation`] surface. Every replay-classified violation
 /// carries its real data into the report; nothing is fabricated as a
 /// phantom `NotEnabled { tid: 0, marking: 0 }`.
-const fn conformance_error_deviation(
+fn conformance_error_deviation(
     err: &ConformanceError,
     step: u32,
-) -> super::report::Deviation {
+) -> ConformanceResult<super::report::Deviation> {
     use super::report::Deviation;
-    match err {
+    Ok(match err {
         ConformanceError::ForbiddenBit { marking, .. } => {
-            Deviation::ForbiddenBit { step, marking: *marking }
+            // Report vocabulary (`Deviation::ForbiddenBit`, JSON wire) fixes
+            // marking at 16 bits: truncation is explicit here; the lossless
+            // u64 marking stays on `ConformanceError::ForbiddenBit`.
+            #[allow(clippy::cast_possible_truncation)]
+            Deviation::ForbiddenBit { step, marking: (*marking & 0xFFFF) as u16 }
         }
         ConformanceError::OutOfOrder { prev_tick, tick, .. } => {
             Deviation::OutOfOrder { step, prev_tick: *prev_tick, tick: *tick }
@@ -554,11 +648,17 @@ const fn conformance_error_deviation(
         ConformanceError::TraceMalformed { .. } => {
             Deviation::Unfinished { steps_done: step as usize, total_events: 0 }
         }
-        // No replay path latches Io / model errors into Phase::Faulted; if a
-        // new session-side variant is added without a report twin, it falls
-        // back to the real marking it was latched at rather than a phantom.
-        _ => Deviation::NotEnabled { step, tid: 0, marking: 0 },
-    }
+        // No replay path latches Io / model errors into Phase::Faulted; a
+        // new session-side variant without a report twin is a broken
+        // internal invariant, surfaced typed rather than fabricated.
+        other => {
+            return Err(ConformanceError::BcinrValidation {
+                message: format!(
+                    "internal invariant: no report deviation for latched error: {other}"
+                ),
+            });
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -649,6 +749,111 @@ mod tests {
         assert!(matches!(s.phase(), Phase::Faulted(ConformanceError::OutOfOrder { .. })));
         let r = s.finish();
         assert!(matches!(r.outcome, ReportOutcome::Faulted(_)));
+    }
+
+    /// Regressing tick (3 -> 2) is OutOfOrder, not Skipped.
+    #[test]
+    fn regressing_tick_is_out_of_order() {
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        s.attach_stream(&[event(0, 5), event(1, 3)])
+            .unwrap_or_else(|e| panic!("attach: {e}"));
+        match s.step_budget(10) {
+            YieldStatus::Violation(ConformanceError::OutOfOrder {
+                prev_tick: 5, tick: 3, ..
+            }) => {}
+            other => panic!("expected OutOfOrder, got {other:?}"),
+        }
+    }
+
+    /// The lawful 255 -> 0 wrap is accepted.
+    #[test]
+    fn tick_wrap_255_to_0_is_lawful() {
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        s.attach_stream(&[event(0, 255), event(1, 0)])
+            .unwrap_or_else(|e| panic!("attach: {e}"));
+        assert!(matches!(s.step_budget(10), YieldStatus::Complete(_)));
+        assert_eq!(s.steps_done(), 2);
+    }
+
+    /// Half-range rule: wraparound-aware classification, ambiguity fails closed.
+    #[test]
+    fn tick_half_range_rule() {
+        assert_eq!(classify_tick(255, 0), TickStep::Next);
+        assert_eq!(classify_tick(10, 11), TickStep::Next);
+        assert_eq!(classify_tick(10, 10), TickStep::NotAhead);
+        // Forward jump across the wrap (250 -> 3, d = 9) is Ahead, not a regression.
+        assert_eq!(classify_tick(250, 3), TickStep::Ahead);
+        assert_eq!(classify_tick(0, 127), TickStep::Ahead);
+        // d == 128 is ambiguous: fails closed.
+        assert_eq!(classify_tick(0, 128), TickStep::NotAhead);
+        assert_eq!(classify_tick(200, 72), TickStep::NotAhead);
+        // Backward within half range.
+        assert_eq!(classify_tick(0, 255), TickStep::NotAhead);
+        assert_eq!(classify_tick(5, 3), TickStep::NotAhead);
+    }
+
+    /// A forward jump across the wrap is Skipped; the ambiguous half-range
+    /// distance is a typed OutOfOrder.
+    #[test]
+    fn wrap_forward_jump_skipped_and_ambiguous_out_of_order() {
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        s.attach_stream(&[event(0, 250), event(1, 3)])
+            .unwrap_or_else(|e| panic!("attach: {e}"));
+        assert!(matches!(
+            s.step_budget(10),
+            YieldStatus::Violation(ConformanceError::Skipped { step: 1 })
+        ));
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        s.attach_stream(&[event(0, 0), event(1, 128)])
+            .unwrap_or_else(|e| panic!("attach: {e}"));
+        assert!(matches!(
+            s.step_budget(10),
+            YieldStatus::Violation(ConformanceError::OutOfOrder { prev_tick: 0, tick: 128, .. })
+        ));
+    }
+
+    /// A disabled declared transition whose would-be post marking hits the
+    /// forbidden mask is Skipped, not ForbiddenBit.
+    #[test]
+    fn disabled_transition_with_forbidden_post_is_skipped() {
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        // tid 1 is not enabled at place 0; its post place is place 2.
+        s.set_forbidden_mask(0b0100);
+        s.attach_stream(&[event(1, 1)]).unwrap_or_else(|e| panic!("attach: {e}"));
+        match s.step_budget(10) {
+            YieldStatus::Violation(ConformanceError::Skipped { step: 0 }) => {}
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+    }
+
+    /// A latched error with no report twin surfaces as a typed invariant
+    /// error, never a fabricated deviation.
+    #[test]
+    fn unmapped_latched_error_is_typed_invariant_error() {
+        let mut s = ConformanceSession::from_model(&three_atom_model())
+            .unwrap_or_else(|e| panic!("compile: {e}"));
+        s.phase = Phase::Faulted(ConformanceError::UnboundedLoop);
+        assert!(matches!(
+            s.try_conformance_report(),
+            Err(ConformanceError::BcinrValidation { .. })
+        ));
+        let cr = s.conformance_report();
+        assert!(!cr.is_conforming());
+        assert_eq!(
+            cr.deviations()
+                .iter()
+                .filter(|d| matches!(d, Deviation::Unfinished { .. }))
+                .count(),
+            1,
+            "fallback report must carry exactly one Unfinished"
+        );
+        assert_eq!(cr.deviations().len(), 1);
+        assert!(!cr.deviations().iter().any(|d| matches!(d, Deviation::NotEnabled { .. })));
     }
 
     #[test]

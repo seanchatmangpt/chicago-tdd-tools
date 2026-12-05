@@ -186,6 +186,9 @@ impl Default for ExecutionSummary {
     }
 }
 
+/// Maximum number of executed-plan results retained in the audit trail.
+const MAX_EXECUTED_HISTORY: usize = 10_000;
+
 /// Test orchestrator: schedules and executes test plans
 pub struct TestOrchestrator {
     /// Test contract registry
@@ -257,6 +260,11 @@ impl TestOrchestrator {
         let result = TestExecutionResult { plan_id: plan.plan_id.clone(), receipts, summary };
 
         self.executed.push(result.clone());
+        // Bound the audit trail: evict oldest entries beyond the cap.
+        if self.executed.len() > MAX_EXECUTED_HISTORY {
+            let excess = self.executed.len() - MAX_EXECUTED_HISTORY;
+            self.executed.drain(..excess);
+        }
         result
     }
 

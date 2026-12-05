@@ -49,6 +49,12 @@ use super::error::ConformanceError;
 /// this so an oversized source is rejected before any traversal.
 pub const MAX_POWL_NODES: usize = 64;
 
+/// Maximum block nesting depth the DSL parser will descend.
+///
+/// A tree within [`MAX_POWL_NODES`] nodes cannot nest deeper than that, so
+/// this bound refuses hostile input before the stack is at risk.
+pub const MAX_POWL_DEPTH: usize = MAX_POWL_NODES;
+
 // ---------------------------------------------------------------------------
 // Model types
 // ---------------------------------------------------------------------------
@@ -357,11 +363,12 @@ struct Parser<'a> {
     pos: usize,
     activities: BTreeMap<String, ActivityDecl>,
     order: Vec<String>,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
     const fn new(src: &'a str, toks: Vec<Tok<'a>>) -> Self {
-        Self { src, toks, pos: 0, activities: BTreeMap::new(), order: Vec::new() }
+        Self { src, toks, pos: 0, activities: BTreeMap::new(), order: Vec::new(), depth: 0 }
     }
 
     fn peek(&self) -> &Tok<'a> {
@@ -489,6 +496,20 @@ impl<'a> Parser<'a> {
 
     /// Parse one expression (block, `silent`, or activity name).
     fn parse_expr(&mut self) -> Result<PowlNode, ConformanceError> {
+        // Bound recursion depth before descending: the node-count cap is only
+        // checked after parsing, so unbounded nesting would overflow the stack.
+        if self.depth >= MAX_POWL_DEPTH {
+            let at = tok_offset(self.peek());
+            return Err(malformed(self.src, at, "block nesting exceeds maximum depth"));
+        }
+        self.depth += 1;
+        let result = self.parse_expr_inner();
+        self.depth -= 1;
+        result
+    }
+
+    /// Body of [`Self::parse_expr`], run under the depth guard.
+    fn parse_expr_inner(&mut self) -> Result<PowlNode, ConformanceError> {
         match self.bump() {
             Tok::Word("sequence", at) => {
                 self.expect_lbrace(at)?;
@@ -939,6 +960,16 @@ sequence {
             }
             other => panic!("expected UnknownActivity, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn hostile_nesting_is_refused_not_overflowed() {
+        let src = "sequence { ".repeat(100_000);
+        let err = PowlModel::from_powl_str(&src).unwrap_err();
+        assert!(matches!(
+            err,
+            ConformanceError::MalformedSource { reason, .. } if reason.contains("depth")
+        ));
     }
 
     #[test]

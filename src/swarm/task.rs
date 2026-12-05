@@ -178,6 +178,14 @@ impl TaskQueue {
         self.tasks.sort_by(|a, b| b.priority.cmp(&a.priority));
     }
 
+    /// Return a dequeued task to the head of its priority class (used when
+    /// distribution fails, so a task is never silently dropped).
+    pub fn requeue_front(&mut self, task: TaskRequest) {
+        self.tasks.insert(0, task);
+        // Stable sort: the task stays ahead of equal-priority peers.
+        self.tasks.sort_by(|a, b| b.priority.cmp(&a.priority));
+    }
+
     /// Dequeue the next task
     pub fn dequeue(&mut self) -> Option<TaskRequest> {
         if self.tasks.is_empty() {

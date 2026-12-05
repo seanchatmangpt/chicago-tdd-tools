@@ -162,6 +162,28 @@ pub fn require_docker() {
     // ✅ Docker is available, test can proceed
 }
 
+/// Loud, machine-greppable skip record. Rust test harness has no runtime
+/// "skipped" status, so a permitted skip is made unmistakable: a typed
+/// `##TEST-SKIPPED[<TYPE>]` line on stderr plus an append to the ledger
+/// `target/test-skips.log` (override dir via `CARGO_TARGET_DIR`). CI can
+/// fail on a non-empty ledger. This is never a silent pass.
+#[allow(missing_docs)]
+pub fn loud_skip(skip_type: &str, reason: &str) {
+    use std::io::Write as _;
+    let line = format!(
+        "##TEST-SKIPPED[{skip_type}] {reason} [allowed by WEAVER_ALLOW_SKIP; test did NOT run]"
+    );
+    eprintln!("⏭️  {line}");
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_string());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::path::Path::new(&dir).join("test-skips.log"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// Skip-or-panic guard for Docker-dependent tests (A121 fix)
 ///
 /// Returns `true` when the test should be skipped: Docker daemon is not
@@ -190,11 +212,7 @@ pub fn skip_if_no_docker() -> bool {
     );
 
     if allow_skip {
-        eprintln!(
-            "⏭️  SKIPPED (typed): Docker-dependent test bypassed — \
-             Docker daemon not available (reason: daemon unreachable) \
-             [escape hatch: WEAVER_ALLOW_SKIP=1]"
-        );
+        loud_skip("DOCKER_DAEMON_UNREACHABLE", "Docker daemon not available");
         true
     } else {
         panic!(

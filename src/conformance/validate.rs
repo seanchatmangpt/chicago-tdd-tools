@@ -166,23 +166,18 @@ fn node_ref_id(id: super::model::NodeRef) -> String {
 /// Bridges to the `powl-bcinr` optional dependency.
 ///
 /// Delegates to `bcinr_powl::validate_powl2` once the optional dependency
-/// is wired into `Cargo.toml`; until then the bridge admits any model that
-/// passed [`validate`], so callers behind the feature flag have a stable
-/// admission surface today and a strictly stronger one after wiring.
+/// is wired into `Cargo.toml`; until then the bridge admits exactly the models
+/// that pass [`validate`] (fail-closed: it never admits a model the local
+/// validator refuses), a strictly stronger surface after wiring.
 #[cfg(feature = "powl-bcinr")]
-// JUSTIFICATION: bcinr bridge stub; the Result-returning signature is locked
-// to the future `bcinr_powl::validate_powl2` delegation, so clippy's
-// const-fn and unnecessary-wraps suggestions do not apply yet.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
-/// Validates a model through the (currently stubbed) bcinr bridge.
+/// Validates a model through the bcinr bridge (local-validator strength until
+/// the external `bcinr_powl::validate_powl2` delegation is wired).
 ///
 /// # Errors
 ///
-/// Always returns `Ok(())` in the stub; returns the typed
-/// [`ConformanceError`] once the bcinr-powl delegation lands and rejects.
+/// Returns the first [`ConformanceError`] from [`validate`].
 pub fn validate_bcinr(model: &PowlModel) -> Result<(), ConformanceError> {
-    let _ = model;
-    Ok(())
+    validate(model)
 }
 
 /// Static constructor label for the arity diagnostic.
@@ -279,10 +274,7 @@ mod tests {
             validate(&mk(PowlNode::Sequence(vec![PowlNode::Activity("a0".into())]))),
             Ok(())
         );
-        assert_eq!(
-            validate(&mk(PowlNode::Xor(vec![PowlNode::Activity("a0".into())]))),
-            Ok(())
-        );
+        assert_eq!(validate(&mk(PowlNode::Xor(vec![PowlNode::Activity("a0".into())]))), Ok(()));
         assert_eq!(
             validate(&mk(PowlNode::Parallel(vec![PowlNode::Activity("a0".into())]))),
             Ok(())
@@ -354,5 +346,36 @@ mod tests {
     fn bcinr_bridge_admits_validated_model() {
         let model = test_fixtures::bounded_loop_model();
         assert_eq!(validate_bcinr(&model), Ok(()));
+    }
+
+    #[cfg(feature = "powl-bcinr")]
+    #[test]
+    fn bcinr_bridge_refuses_what_local_validator_refuses() {
+        let model = test_fixtures::empty_sequence_model();
+        assert_eq!(
+            validate_bcinr(&model),
+            Err(ConformanceError::ArityBelowMinimum {
+                constructor: "sequence",
+                minimum: 1,
+                found: 0,
+            })
+        );
+    }
+
+    // Round-trip: JSON load -> validate refuses an undeclared activity.
+    #[test]
+    fn json_roundtrip_with_undeclared_activity_is_refused() {
+        use std::collections::BTreeMap;
+
+        let model = PowlModel {
+            activities: BTreeMap::new(),
+            declaration_order: vec![],
+            root: PowlNode::Sequence(vec![PowlNode::Activity("ghost".into())]),
+        };
+        let json = serde_json::to_string(&model).unwrap_or_default();
+        let back = PowlModel::from_powl_json(&json);
+        // Either the loader or the validator must refuse; never admit.
+        let admitted = back.is_ok_and(|m| validate(&m).is_ok());
+        assert!(!admitted, "undeclared activity must never be admitted");
     }
 }

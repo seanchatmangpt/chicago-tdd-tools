@@ -99,7 +99,7 @@ impl Wave {
     {
         self.status = WaveStatus::Executing;
         let mut phase_receipts = Vec::new();
-        let mut total_time = 0;
+        let mut total_time: u64 = 0;
         let mut failed = false;
         let mut residual_classes = Vec::new();
 
@@ -115,7 +115,7 @@ impl Wave {
             let results = futures::future::join_all(futures).await;
 
             for receipt in results {
-                total_time += receipt.execution_time_ms;
+                total_time = total_time.saturating_add(receipt.execution_time_ms);
                 if !receipt.is_success() {
                     failed = true;
                     residual_classes.push(ResidualClass {

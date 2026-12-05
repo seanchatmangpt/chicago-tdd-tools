@@ -59,9 +59,10 @@ fn corrupt_file_rewrites_bytes_via_closure() {
 fn remove_deletes_file_from_workspace() {
     let ws = TempWorkspace::new().unwrap();
     ws.write_file("gone.txt", "bye").unwrap();
-    let _ = ws.assert_file_exists("gone.txt");
+    assert_eq!(ws.assert_file_exists("gone.txt").path(), ws.path());
     std::fs::remove_file(ws.resolve("gone.txt")).unwrap();
-    let _ = ws.assert_file_absent("gone.txt");
+    assert_eq!(ws.assert_file_absent("gone.txt").path(), ws.path());
+    assert!(!ws.resolve("gone.txt").exists());
 }
 
 #[allow(clippy::unwrap_used)] // JUSTIFICATION: Test code only
@@ -79,7 +80,7 @@ fn truncate_empties_file_content() {
 
 #[allow(clippy::unwrap_used)] // JUSTIFICATION: Test code only
 #[test]
-fn w27_absolute_rel_path_escapes_workspace_documented_behavior() {
+fn w27_absolute_rel_path_is_refused_and_nothing_escapes() {
     let ws = TempWorkspace::new().unwrap();
     let escaped = std::env::temp_dir().join(format!(
         "temp_ws_escape_probe_{}_{}.txt",
@@ -90,24 +91,12 @@ fn w27_absolute_rel_path_escapes_workspace_documented_behavior() {
             .as_nanos()
     ));
 
-    // Documented caveat: an absolute `rel` is joined as-is, escaping the sandbox.
+    // Lane-12 law: absolute / `..` rel paths are refused by the mutating and reading helpers.
     let abs_str = escaped.to_str().unwrap();
-    ws.write_file(abs_str, "escaped").unwrap();
-
-    assert!(
-        escaped.exists(),
-        "W27: absolute rel path should escape the workspace; expected file at {}",
-        escaped.display()
-    );
-    assert_eq!(std::fs::read_to_string(&escaped).unwrap(), "escaped");
-    assert!(
-        !ws.resolve(abs_str).starts_with(ws.path()),
-        "resolve should reflect the unanchored join"
-    );
-
-    // Clean up the escaped artifact.
-    std::fs::remove_file(&escaped).unwrap();
-    assert!(!escaped.exists(), "escaped file must be cleaned up");
+    assert!(ws.write_file(abs_str, "escaped").is_err(), "absolute rel must be refused");
+    assert!(ws.read_file(abs_str).is_err(), "absolute rel read must be refused");
+    assert!(ws.write_file("../escape.txt", "x").is_err(), "`..` rel must be refused");
+    assert!(!escaped.exists(), "refused write must not create a file outside the workspace");
 }
 
 #[allow(clippy::unwrap_used)] // JUSTIFICATION: Test code only

@@ -112,6 +112,46 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::unwrap_used)] // Test code - join/lock should not fail in tests
+    fn test_mutex_counter_final_state_is_two_in_every_interleaving() {
+        ConcurrencyTest::run_with_config(2, 100, || {
+            let counter = Arc::new(Mutex::new(0));
+            let counter_clone = Arc::clone(&counter);
+
+            let handle = thread::spawn(move || {
+                *counter_clone.lock().unwrap() += 1;
+            });
+            *counter.lock().unwrap() += 1;
+            handle.join().unwrap();
+
+            assert_eq!(*counter.lock().unwrap(), 2);
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "")]
+    #[allow(clippy::unwrap_used)] // Test code - join should not fail in tests
+    fn test_lost_update_race_is_detected_by_model() {
+        use loom::sync::atomic::{AtomicUsize, Ordering};
+
+        // Negative: non-atomic read-modify-write loses an update in some interleaving.
+        ConcurrencyTest::run(|| {
+            let counter = Arc::new(AtomicUsize::new(0));
+            let counter_clone = Arc::clone(&counter);
+
+            let handle = thread::spawn(move || {
+                let v = counter_clone.load(Ordering::SeqCst);
+                counter_clone.store(v + 1, Ordering::SeqCst);
+            });
+            let v = counter.load(Ordering::SeqCst);
+            counter.store(v + 1, Ordering::SeqCst);
+            handle.join().unwrap();
+
+            assert_eq!(counter.load(Ordering::SeqCst), 2);
+        });
+    }
+
+    #[test]
     #[allow(clippy::unwrap_used)] // Test code - Mutex lock should not fail in tests
     fn test_concurrent_vector_push() {
         ConcurrencyTest::run(|| {

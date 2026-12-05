@@ -126,7 +126,7 @@ impl ContinuousLearner {
                 continue;
             }
 
-            let total_tau: u64 = entries.iter().map(|e| e.ticks).sum();
+            let total_tau: u64 = entries.iter().fold(0u64, |acc, e| acc.saturating_add(e.ticks));
             // Precision loss acceptable for statistical calculations (f64 mantissa sufficient for practical ranges)
             #[allow(clippy::cast_precision_loss)]
             let average_tau = total_tau as f64 / entries.len() as f64;
@@ -159,8 +159,9 @@ impl ContinuousLearner {
     /// Predict test outcome
     #[must_use]
     pub fn predict(&self, contract: &TestContract) -> TestPrediction {
-        // Create module key
-        let module_key = contract.coverage.join(",");
+        // Patterns are learned from `receipt.invariants_checked`, so look up by the
+        // contract's invariants (the same keyspace) rather than its coverage list.
+        let module_key = contract.invariants.join(",");
 
         // Look for matching pattern
         self.patterns.get(&module_key).map_or_else(
@@ -353,6 +354,70 @@ mod tests {
 
         assert_eq!(prediction.confidence, 0.0);
         assert_eq!(prediction.recommendation, Recommendation::RunNormally);
+    }
+
+    const FLAKY: TestContract = TestContract::new(
+        "flaky",
+        &["mod_a"],
+        &["inv_flaky"],
+        crate::core::contract::ResourceEnvelope::hot_path(),
+        &[],
+    );
+    const STABLE: TestContract = TestContract::new(
+        "stable",
+        &["mod_b"],
+        &["inv_stable"],
+        crate::core::contract::ResourceEnvelope::hot_path(),
+        &[],
+    );
+
+    fn feed(
+        learner: &mut ContinuousLearner,
+        contract: &TestContract,
+        outcome: TestOutcome,
+        n: usize,
+    ) {
+        for _ in 0..n {
+            let timing = TimingMeasurement::new(4, 1, "hot".to_string(), true, 8);
+            let receipt = TestReceipt::from_contract(contract, timing, outcome);
+            learner.record_execution(&receipt);
+        }
+    }
+
+    #[test]
+    fn test_record_then_predict_round_trip_orders_failing_first() {
+        let mut learner = ContinuousLearner::new();
+        feed(&mut learner, &FLAKY, TestOutcome::Fail, 5);
+        feed(&mut learner, &STABLE, TestOutcome::Pass, 5);
+
+        let flaky = learner.predict(&FLAKY);
+        assert!((flaky.failure_probability - 1.0).abs() < f64::EPSILON);
+        assert_eq!(flaky.predicted_tau, 4);
+        assert_eq!(flaky.recommendation, Recommendation::RunImmediately);
+        assert!(flaky.confidence > 0.0);
+
+        let stable = learner.predict(&STABLE);
+        assert_eq!(stable.recommendation, Recommendation::CanSkip);
+
+        let order = learner.optimize_execution_order(&[STABLE, FLAKY]);
+        assert_eq!(order, vec!["flaky".to_string(), "stable".to_string()]);
+
+        let selected = AdaptiveTestSelector::new(learner).select_tests(&[STABLE, FLAKY]);
+        assert_eq!(selected, vec!["flaky".to_string()]);
+    }
+
+    #[test]
+    fn test_below_min_observations_learns_nothing() {
+        let mut learner = ContinuousLearner::new();
+        feed(&mut learner, &FLAKY, TestOutcome::Fail, 4);
+        assert!(learner.patterns().is_empty());
+        assert!(learner.pattern_for_modules(&["inv_flaky"]).is_none());
+        assert_eq!(learner.predict(&FLAKY).recommendation, Recommendation::RunNormally);
+        assert!(learner.suggest_preventive_tests(&["inv_flaky"]).is_empty());
+
+        feed(&mut learner, &FLAKY, TestOutcome::Fail, 1);
+        assert!(learner.pattern_for_modules(&["inv_flaky"]).is_some());
+        assert_eq!(learner.suggest_preventive_tests(&["inv_flaky"]), vec!["inv_flaky".to_string()]);
     }
 
     #[test]

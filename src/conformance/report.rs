@@ -128,7 +128,8 @@ pub enum YieldStatus {
 pub enum Phase {
     /// Constructed, no stream attached.
     Idle,
-    /// Stream attached, stepping in progress.
+    /// Reserved: the session never enters this phase (attaching a stream
+    /// leaves it `Idle` until a step yields, completes, or faults).
     Running,
     /// A step budget was exhausted mid-stream.
     Yielded,
@@ -143,7 +144,13 @@ pub enum Phase {
 /// Field privacy with accessor-based laws: callers cannot construct a
 /// self-contradictory report (e.g. claim conformance while deviations are
 /// open); the verdict is computed, never asserted.
+///
+/// Deserialization is validating (`try_from`): a wire report that is
+/// self-contradictory (`explained` not parallel to `deviations`, or
+/// truncated with no `Unfinished` deviation) is refused with
+/// [`ConformanceError::BcinrValidation`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ConformanceReportWire")]
 pub struct ConformanceReport {
     /// Every deviation observed during replay, in observation order.
     deviations: Vec<Deviation>,
@@ -153,6 +160,65 @@ pub struct ConformanceReport {
     steps: usize,
     /// Total events in the recorded trace.
     total_events: usize,
+}
+
+/// Unvalidated wire shape of [`ConformanceReport`].
+#[derive(Deserialize)]
+struct ConformanceReportWire {
+    deviations: Vec<Deviation>,
+    explained: Vec<bool>,
+    steps: usize,
+    total_events: usize,
+}
+
+impl TryFrom<ConformanceReportWire> for ConformanceReport {
+    type Error = ConformanceError;
+
+    fn try_from(wire: ConformanceReportWire) -> Result<Self, Self::Error> {
+        if wire.explained.len() != wire.deviations.len() {
+            return Err(ConformanceError::BcinrValidation {
+                message: format!(
+                    "explained length {} does not match deviations length {}",
+                    wire.explained.len(),
+                    wire.deviations.len()
+                ),
+            });
+        }
+        let has_unfinished =
+            wire.deviations.iter().any(|d| matches!(d, Deviation::Unfinished { .. }));
+        if wire.steps < wire.total_events && !has_unfinished {
+            return Err(ConformanceError::BcinrValidation {
+                message: format!(
+                    "steps {} < total_events {} but no Unfinished deviation recorded",
+                    wire.steps, wire.total_events
+                ),
+            });
+        }
+        if wire.steps > wire.total_events {
+            return Err(ConformanceError::BcinrValidation {
+                message: format!("steps {} exceeds total_events {}", wire.steps, wire.total_events),
+            });
+        }
+        for d in &wire.deviations {
+            if let Deviation::Unfinished { steps_done, total_events } = d {
+                if *steps_done != wire.steps || *total_events != wire.total_events {
+                    return Err(ConformanceError::BcinrValidation {
+                        message: format!(
+                            "Unfinished deviation ({steps_done}/{total_events}) disagrees with \
+                             report steps/total_events ({}/{})",
+                            wire.steps, wire.total_events
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            deviations: wire.deviations,
+            explained: wire.explained,
+            steps: wire.steps,
+            total_events: wire.total_events,
+        })
+    }
 }
 
 impl ConformanceReport {
@@ -330,6 +396,37 @@ mod tests {
         let back: ConformanceReport = serde_json::from_str(&json).expect("deserializable");
         assert_eq!(back.open_deviations(), 1, "explained flag must survive");
         assert!(!back.is_conforming(), "one open deviation remains");
+    }
+
+    #[test]
+    fn test_hostile_json_short_explained_is_refused() {
+        let json = r#"{"deviations":[{"ForbiddenBit":{"step":1,"marking":4}}],
+            "explained":[],"steps":3,"total_events":3}"#;
+        let res: Result<ConformanceReport, _> = serde_json::from_str(json);
+        assert!(res.is_err(), "short explained must be refused");
+    }
+
+    #[test]
+    fn test_hostile_json_long_explained_is_refused() {
+        let json = r#"{"deviations":[],"explained":[true],"steps":3,"total_events":3}"#;
+        let res: Result<ConformanceReport, _> = serde_json::from_str(json);
+        assert!(res.is_err(), "extra explained flags must be refused");
+    }
+
+    #[test]
+    fn test_hostile_json_truncated_without_unfinished_is_refused() {
+        let json = r#"{"deviations":[],"explained":[],"steps":1,"total_events":4}"#;
+        let res: Result<ConformanceReport, _> = serde_json::from_str(json);
+        let msg = res.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(msg.contains("Unfinished"), "unexpected refusal: {msg}");
+    }
+
+    #[test]
+    fn test_valid_truncated_json_with_unfinished_is_accepted() {
+        let report = ConformanceReport::new(1, 4, vec![]);
+        let json = serde_json::to_string(&report).expect("serializable");
+        let back: ConformanceReport = serde_json::from_str(&json).expect("valid report");
+        assert!(!back.is_conforming());
     }
 
     #[test]

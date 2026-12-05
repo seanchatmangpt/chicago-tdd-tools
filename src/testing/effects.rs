@@ -455,6 +455,37 @@ mod tests {
     }
 
     #[test]
+    fn test_file_write_round_trip_reads_back_content() {
+        let path = std::env::temp_dir()
+            .join(format!("chicago_tdd_effect_roundtrip_{}.txt", std::process::id()));
+        let path_str = path.to_string_lossy().to_string();
+        let effects = Effects::<StorageWrite>::new();
+
+        let write = FileWrite::new(path_str.clone(), "round-trip-payload");
+        assert!(write.execute(&effects).is_ok());
+        let read_back = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read_back.ok().as_deref(), Some("round-trip-payload"));
+
+        // Negative: unwritable location (missing parent dir) must surface an error
+        let bad = path.join("no_such_dir").join("x.txt");
+        let bad_write = FileWrite::new(bad.to_string_lossy().to_string(), "x");
+        assert!(bad_write.execute(&effects).is_err());
+    }
+
+    #[test]
+    fn test_registry_dedups_invariants_and_flags_empty_report() {
+        let mut registry = EffectCoverageRegistry::new();
+        registry.register_test("Privileged", "audit");
+        registry.register_test("Privileged", "audit");
+        let cov = registry.get_coverage("Privileged");
+        assert_eq!(cov.map(|c| (c.test_count, c.invariants.len())), Some((2, 1)));
+        assert!(registry.get_coverage("Missing").is_none());
+        assert_eq!(registry.inadequate_coverage(3).len(), 1);
+        assert!(registry.report().contains("Invariants: audit"));
+    }
+
+    #[test]
     fn test_effect_coverage() {
         let mut coverage = EffectCoverage::new("NetworkRead");
         assert_eq!(coverage.test_count, 0);

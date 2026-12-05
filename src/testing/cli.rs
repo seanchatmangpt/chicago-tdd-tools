@@ -598,6 +598,45 @@ mod tests {
     }
 
     #[test]
+    fn test_builder_env_and_args_drive_a_real_process() {
+        // Arrange: builder describes `sh -c 'printf "%s" "$CTT_CLI_RT"'` with an env var
+        let builder = CliCommandBuilder::new("sh")
+            .args(&["-c", "printf '%s' \"$CTT_CLI_RT\""])
+            .env("CTT_CLI_RT", "round-trip");
+        // Act: run the real process using the builder's own state
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "printf '%s' \"$CTT_CLI_RT\""]);
+        for (k, v) in builder.env_vars() {
+            command.env(k, v);
+        }
+        let output = command.output();
+        // Assert: the process observed the builder's env
+        let stdout = output.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).ok();
+        assert_eq!(stdout.as_deref(), Some("round-trip"));
+        assert!(builder.build().starts_with("sh -c "));
+
+        // Negative: without the env entry the process sees nothing
+        let bare = CliCommandBuilder::new("sh");
+        assert!(bare.env_vars().is_empty());
+        let empty = std::process::Command::new("sh")
+            .args(["-c", "printf '%s' \"$CTT_CLI_RT_UNSET\""])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .ok();
+        assert_eq!(empty.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn test_cli_environment_restore_removes_variables_it_introduced() {
+        let key = "CTT_CLI_ENV_RESTORE_PROBE";
+        let mut env = CliEnvironment::new().set(key, "on");
+        env.apply();
+        assert_eq!(std::env::var(key).ok().as_deref(), Some("on"));
+        env.restore();
+        assert!(std::env::var(key).is_err());
+    }
+
+    #[test]
     fn test_cli_test_command_method() {
         // Arrange: Use CliTest::command method
         let cmd = CliTest::command("my-tool").arg("--version").build();

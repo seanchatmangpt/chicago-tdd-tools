@@ -154,10 +154,10 @@ pub enum ConformanceError {
     ForbiddenBit {
         /// The step at which the forbidden marking was produced.
         step: u32,
-        /// The observed marking bits.
-        marking: u16,
-        /// The forbidden-bit mask it intersected.
-        mask: u16,
+        /// The observed marking bits (all 64 places, lossless in memory).
+        marking: u64,
+        /// The forbidden-bit mask it intersected (all 64 places).
+        mask: u64,
     },
 
     /// A trace is structurally invalid (e.g. zero length or truncated).

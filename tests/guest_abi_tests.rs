@@ -545,6 +545,183 @@ fn out_pointer_past_linear_memory_end_is_typed_err_oob_write() {
     assert_eq!(rec[0], 1, "session completed normally after bound removal");
 }
 
+// ─── 5c. Written-length span law on the real extern entry points ─────────────
+//
+// The OOB checks use the bytes actually written (STEP_STATUS_LEN / DIGEST_LEN
+// / 4 / 8), never the advertised `out_cap`, and the bound is exclusive-end.
+// Every buffer below is a real Rust allocation; the bound is installed at an
+// address derived from that allocation, under `ABI_LOCK`, and restored by
+// `BoundGuard`.
+
+/// Surface code `ctt_session_seal` returns when every span is admitted: `OK`
+/// with `ledger`, the typed unavailable refusal without it (span checks run
+/// before the ledger gate, so this still proves the span was admitted).
+#[cfg(feature = "ledger")]
+const SEAL_ADMITTED: i32 = 0;
+#[cfg(not(feature = "ledger"))]
+const SEAL_ADMITTED: i32 = ERR_SEAL_UNAVAILABLE;
+
+/// A session with the golden stream attached (no bound installed yet).
+fn attached_session() -> Session {
+    let s = new_locked_session();
+    let stream = golden_stream();
+    let code = unsafe { ctt_session_attach(s.0, stream.as_ptr(), stream.len() as u32) };
+    assert_eq!(code, 0, "golden stream must attach");
+    s
+}
+
+/// (1) A step out-buffer of exactly `STEP_STATUS_LEN` bytes ending at the
+/// bound succeeds even though `out_cap` advertises far more; one byte short of
+/// the bound is `ERR_OOB_WRITE` and leaves the buffer untouched.
+#[test]
+fn step_record_ending_exactly_at_bound_succeeds_despite_large_out_cap() {
+    let _guard = ABI_LOCK.lock().unwrap();
+    let s = attached_session();
+
+    let mut mem = vec![0xAAu8; 64];
+    let base = mem.as_mut_ptr();
+    let out = unsafe { base.add(64 - STEP_STATUS_LEN) };
+    let end = base as usize + 64;
+
+    // One byte short of the record: bound ends at end-1 -> refused, untouched.
+    {
+        let _bound = BoundGuard::install(end - 1);
+        let code = unsafe { ctt_session_step(s.0, 16, out, 4096) };
+        assert_eq!(code, expect_oob_write(), "record one byte past bound is OOB");
+    }
+    assert!(mem.iter().all(|&b| b == 0xAA), "refused step must not write");
+
+    // Exactly at the bound: admitted with a huge advertised cap.
+    {
+        let _bound = BoundGuard::install(end);
+        let code = unsafe { ctt_session_step(s.0, 16, out, 4096) };
+        assert_eq!(code, 0, "record ending exactly at bound is in bounds");
+    }
+    let rec = &mem[64 - STEP_STATUS_LEN..];
+    assert_eq!(rec[0], 1, "golden stream completes");
+    assert_eq!(rec_u32(rec, 5), 3);
+    assert_eq!(rec_u32(rec, 9), 3);
+    assert!(mem[..64 - STEP_STATUS_LEN].iter().all(|&b| b == 0xAA), "no write before record");
+}
+
+/// (2) Exclusive-end span law on input spans: a stream span ending exactly at
+/// the bound is admitted; one byte past it is `ERR_OOB_READ`.
+#[test]
+fn span_ending_exactly_at_bound_is_admitted_one_past_is_oob() {
+    let _guard = ABI_LOCK.lock().unwrap();
+    let s = new_locked_session();
+
+    let stream = golden_stream();
+    let ptr = stream.as_ptr();
+    let end = ptr as usize + stream.len();
+
+    {
+        let _bound = BoundGuard::install(end - 1);
+        let code = unsafe { ctt_session_attach(s.0, ptr, stream.len() as u32) };
+        assert_eq!(code, expect_oob_read(), "span one byte past bound is refused");
+    }
+    {
+        let _bound = BoundGuard::install(end);
+        let code = unsafe { ctt_session_attach(s.0, ptr, stream.len() as u32) };
+        assert_eq!(code, 0, "span ending exactly at bound is admitted");
+    }
+
+    // The admitted attach is real: the session now replays to completion.
+    let mut rec = [0u8; STEP_STATUS_LEN];
+    let code = unsafe { ctt_session_step(s.0, 16, rec.as_mut_ptr(), rec.len() as u32) };
+    assert_eq!(code, 0);
+    assert_eq!(rec[0], 1);
+}
+
+/// (3) Seal digest span of exactly `DIGEST_LEN` ending at the bound is
+/// admitted regardless of a large `out_cap`; `DIGEST_LEN - 1` inside the bound
+/// is `ERR_OOB_WRITE` and nothing is written.
+#[test]
+fn seal_digest_ending_exactly_at_bound_ok_one_short_is_oob() {
+    let _guard = ABI_LOCK.lock().unwrap();
+    let s = attached_session();
+
+    // Layout: [out_len: 4][digest: 32] = 36 bytes, digest ends at the buffer end.
+    let mut mem = vec![0xAAu8; 4 + DIGEST_LEN];
+    let base = mem.as_mut_ptr();
+    let out_len = base.cast::<u32>();
+    let digest = unsafe { base.add(4) };
+    let end = base as usize + mem.len();
+
+    {
+        let _bound = BoundGuard::install(end - 1);
+        let code = unsafe { ctt_session_seal(s.0, digest, 4096, out_len) };
+        assert_eq!(code, expect_oob_write(), "digest one byte past bound is OOB");
+    }
+    assert!(mem.iter().all(|&b| b == 0xAA), "refused seal must not write");
+
+    {
+        let _bound = BoundGuard::install(end);
+        let code = unsafe { ctt_session_seal(s.0, digest, 4096, out_len) };
+        assert_eq!(code, SEAL_ADMITTED, "digest ending exactly at bound is admitted");
+    }
+    #[cfg(feature = "ledger")]
+    {
+        let written = u32::from_le_bytes(mem[0..4].try_into().unwrap());
+        assert_eq!(usize::try_from(written).unwrap(), DIGEST_LEN);
+        assert!(mem[4..].iter().any(|&b| b != 0xAA), "digest bytes were written");
+    }
+}
+
+/// (4) Null vs zero-length: null pointer with len 0 is `ERR_NULL_PTR`;
+/// a non-null pointer with len 0 is the length refusal (`ERR_TRUNCATED` for
+/// the net buffer, `ERR_STREAM_EMPTY` for the stream).
+#[test]
+fn null_pointer_with_zero_len_differs_from_nonnull_zero_len() {
+    let _guard = ABI_LOCK.lock().unwrap();
+    let s = new_locked_session();
+    let byte = [0u8; 8];
+    let mut h = 0u64;
+
+    unsafe {
+        assert_eq!(ctt_session_new(std::ptr::null(), 0, &mut h), ERR_NULL_PTR);
+        assert_eq!(ctt_session_new(byte.as_ptr(), 0, &mut h), ERR_TRUNCATED);
+        assert_eq!(ctt_session_attach(s.0, std::ptr::null(), 0), ERR_NULL_PTR);
+        assert_eq!(ctt_session_attach(s.0, byte.as_ptr(), 0), ERR_STREAM_EMPTY);
+    }
+    assert_eq!(h, 0, "no handle written on any refusal");
+}
+
+/// (5) Stale handles are refused after the slot's generation moves. A literal
+/// u32 wrap needs ~2^32 drop cycles (documented ~16.7h) and is infeasible
+/// in-process, so this pins the mechanism the wrap would defeat: the reused
+/// slot carries generation+1, the old handle is `ERR_BAD_HANDLE` on every
+/// entry point, and the new handle stays live.
+#[test]
+fn stale_handle_refused_after_generation_bump_new_handle_live() {
+    let _guard = ABI_LOCK.lock().unwrap();
+    let s = new_locked_session();
+    let old = s.0;
+    assert_eq!(ctt_session_drop(old), 0);
+    std::mem::forget(s);
+
+    let fresh = new_locked_session();
+    assert_eq!(fresh.0 & 0xFFFF_FFFF, old & 0xFFFF_FFFF, "lowest free slot is reused");
+    assert_eq!(
+        (fresh.0 >> 32) as u32,
+        ((old >> 32) as u32).wrapping_add(1),
+        "reuse bumps the generation"
+    );
+
+    let stream = golden_stream();
+    let mut rec = [0u8; STEP_STATUS_LEN];
+    unsafe {
+        assert_eq!(ctt_session_attach(old, stream.as_ptr(), stream.len() as u32), ERR_BAD_HANDLE);
+        assert_eq!(ctt_session_step(old, 1, rec.as_mut_ptr(), rec.len() as u32), ERR_BAD_HANDLE);
+        assert_eq!(ctt_session_attach(fresh.0, stream.as_ptr(), stream.len() as u32), 0);
+        assert_eq!(ctt_session_step(fresh.0, 16, rec.as_mut_ptr(), rec.len() as u32), 0);
+    }
+    assert_eq!(rec[0], 1, "fresh handle replays to completion");
+    assert_eq!(ctt_session_drop(old), ERR_BAD_HANDLE, "stale drop must not free the live session");
+    assert_eq!(ctt_session_drop(fresh.0), 0);
+    std::mem::forget(fresh);
+}
+
 // ─── 6. Drop / reuse / stale handle ─────────────────────────────────────────
 
 /// Dropping frees the slot: a new session succeeds afterwards, and the
