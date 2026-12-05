@@ -17,8 +17,7 @@ use std::process::Command;
 
 const REPO_ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const PINS_FILE: &str = "cluster-pins.toml";
-const MARKETPLACE_PACK: &str =
-    "/Users/sac/ggen-marketplace/packs/chicago-tdd-tools-pack";
+const MARKETPLACE_PACK: &str = "/Users/sac/ggen-marketplace/packs/chicago-tdd-tools-pack";
 const AS_OF: &str = "2026-10-13";
 
 /// One parsed pin section. Only string-typed keys; unknown keys ignored.
@@ -59,10 +58,7 @@ fn parse_pins(text: &str) -> Pins {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(name) = line
-            .strip_prefix("[pin.")
-            .and_then(|s| s.strip_suffix(']'))
-        {
+        if let Some(name) = line.strip_prefix("[pin.").and_then(|s| s.strip_suffix(']')) {
             current = Some(name.to_string());
             pins.order.push(name.to_string());
             pins.map.insert(name.to_string(), Pin::default());
@@ -134,8 +130,8 @@ fn extract_live_version(live_kind: &str, path: &str) -> Result<String, String> {
         // check_pin_live_state, never through this version extractor.
         "git-ancestor" => Err("git-ancestor handled by run_ancestor_check".into()),
         "elixir" => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| format!("live source missing {path}: {e}"))?;
+            let text =
+                fs::read_to_string(path).map_err(|e| format!("live source missing {path}: {e}"))?;
             for line in text.lines() {
                 let t = line.trim();
                 if let Some(rest) = t.strip_prefix("@version") {
@@ -153,8 +149,8 @@ fn extract_live_version(live_kind: &str, path: &str) -> Result<String, String> {
             Err(format!("no @version / version: found in {path}"))
         }
         "cargo" => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| format!("live source missing {path}: {e}"))?;
+            let text =
+                fs::read_to_string(path).map_err(|e| format!("live source missing {path}: {e}"))?;
             for line in text.lines() {
                 let t = line.trim();
                 if t.starts_with("version = ") {
@@ -252,17 +248,8 @@ fn sabotage(mut pin: Pin) -> Result<(), String> {
 #[test]
 fn pins_file_parses_with_all_five_pins() {
     let pins = load_pins();
-    for name in [
-        "strata",
-        "ash_graphlaw",
-        "ash_pplan",
-        "ash_a2a",
-        "temprun",
-    ] {
-        assert!(
-            pins.map.contains_key(name),
-            "cluster-pins.toml missing pin [{name}]"
-        );
+    for name in ["strata", "ash_graphlaw", "ash_pplan", "ash_a2a", "temprun"] {
+        assert!(pins.map.contains_key(name), "cluster-pins.toml missing pin [{name}]");
     }
     assert_eq!(pins.order.len(), 5, "expected exactly 5 pins");
 }
@@ -290,11 +277,7 @@ fn every_source_citation_exists_and_contains_pinned_value() {
             }
         }
     }
-    assert!(
-        failures.is_empty(),
-        "fail-closed citation court:\n{}",
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "fail-closed citation court:\n{}", failures.join("\n"));
 }
 
 #[test]
@@ -306,17 +289,17 @@ fn live_checkouts_match_pins_or_honestly_recorded_drift() {
             failures.push(e);
         }
     }
-    assert!(
-        failures.is_empty(),
-        "cluster pin drift court:\n{}",
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "cluster pin drift court:\n{}", failures.join("\n"));
 }
 
 #[test]
 fn sabotage_twin_is_caught() {
     let pins = load_pins();
-    let pin = pins.map["ash_a2a"].clone();
+    // The recorded ash_a2a pin is honestly classified `stale-drift`, which the
+    // detector (correctly) accepts for any drifted value. The twin must start
+    // from an UNclassified pin so the sabotaged value is a genuine detection.
+    let mut pin = pins.map["ash_a2a"].clone();
+    pin.status = "ok".to_string();
     let result = sabotage(pin);
     assert!(result.is_err(), "sabotaged pin must be caught by the drift detector");
     let msg = result.unwrap_err();
@@ -335,32 +318,48 @@ fn marketplace_pack_court_set_sync() {
     // vacuously passing, and the moment a court token appears, the full
     // set-equality court below activates.
     let pack = PathBuf::from(MARKETPLACE_PACK);
-    assert!(
-        pack.is_dir(),
-        "marketplace pack missing at {MARKETPLACE_PACK}"
-    );
+    assert!(pack.is_dir(), "marketplace pack missing at {MARKETPLACE_PACK}");
     let mut found: Vec<PathBuf> = Vec::new();
     collect_court_token_files(&pack, &mut found);
     if found.is_empty() {
-        println!(
-            "SKIP-REASON (documented-absent, as-of {AS_OF}): pack {MARKETPLACE_PACK} enumerates no N01..N20 court tokens; court-set sync seam not yet landed on the pack side."
+        let reason = format!(
+            "pack {MARKETPLACE_PACK} enumerates no N01..N20 court tokens (documented-absent, as-of {AS_OF}); court-set sync seam not yet landed on the pack side"
         );
+        let allowed = matches!(
+            std::env::var("CLUSTER_PINS_ALLOW_SKIP"),
+            Ok(ref v) if matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES")
+        );
+        assert!(
+            allowed,
+            "COURT_TOKENS_ABSENT: {reason}\n\
+             ALT: set CLUSTER_PINS_ALLOW_SKIP=1 to record an explicit loud skip"
+        );
+        let line = format!(
+            "##TEST-SKIPPED[COURT_TOKENS_ABSENT] {reason} [allowed by CLUSTER_PINS_ALLOW_SKIP; test did NOT run]"
+        );
+        eprintln!("{line}");
+        let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_string());
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(Path::new(&dir).join("test-skips.log"))
+        {
+            use std::io::Write as _;
+            let _ = writeln!(f, "{line}");
+        }
         return;
     }
-    let expected: std::collections::BTreeSet<String> = court_names_from_registry()
-        .into_iter()
-        .collect();
+    let expected: std::collections::BTreeSet<String> =
+        court_names_from_registry().into_iter().collect();
     // When the `nato` feature is compiled in, the on-disk registry literal
     // must also equal the real compiled COURT_NAMES (no second source of truth).
     #[cfg(feature = "nato")]
     {
         let compiled: std::collections::BTreeSet<&str> =
-            chicago_tdd_tools::nato::registry::COURT_NAMES
-                .iter()
-                .copied()
-                .collect();
+            chicago_tdd_tools::nato::registry::COURT_NAMES.iter().copied().collect();
+        let on_disk_names = court_names_from_registry();
         let on_disk: std::collections::BTreeSet<&str> =
-            court_names_from_registry().iter().map(String::as_str).collect();
+            on_disk_names.iter().map(String::as_str).collect();
         assert_eq!(
             compiled, on_disk,
             "src/nato/registry.rs literal drifted from compiled COURT_NAMES"
@@ -369,7 +368,7 @@ fn marketplace_pack_court_set_sync() {
     let mut actual = std::collections::BTreeSet::new();
     for f in &found {
         let text = fs::read_to_string(f).unwrap_or_default();
-        for name in expected.iter() {
+        for name in &expected {
             if text.contains(name) {
                 actual.insert(name.clone());
             }
@@ -409,13 +408,15 @@ fn collect_court_token_files(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue; // non-authoritative surfaces
             }
             collect_court_token_files(&p, out);
-        } else if p.extension().is_some_and(|e| e == "ttl" || e == "rq" || e == "tera" || e == "toml")
+        } else if p
+            .extension()
+            .is_some_and(|e| e == "ttl" || e == "rq" || e == "tera" || e == "toml")
         {
             if let Ok(text) = fs::read_to_string(&p) {
                 if text.contains("N01") || text.contains("N20") {
                     out.push(p);
                 }
-              }
+            }
         }
     }
 }

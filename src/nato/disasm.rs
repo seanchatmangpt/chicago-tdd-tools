@@ -172,27 +172,41 @@ pub fn kernel_step(pn: u64, ocel: u64, invariant_mask: u64) -> u64 {
 ///
 /// Hoisted (W-NTW §3) from the former test-local `run_audit` + census body so
 /// the court adapter and any emitter share ONE probe: metrics cannot diverge.
-fn run_audit() -> N06Receipt {
+///
+/// # Errors
+///
+/// Returns a typed description when the script cannot spawn, its receipt is
+/// unreadable, it exits nonzero, or the receipt is not valid typed JSON.
+fn run_audit() -> Result<N06Receipt, String> {
+    // Unique per call: several courts probe concurrently inside one process,
+    // so a pid-only name races (one probe deleting another's receipt).
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let script = root.join("scripts/n06_disasm_audit.sh");
-    let out = std::env::temp_dir().join(format!("n06_receipt_{}.json", std::process::id()));
-    let status = std::process::Command::new("bash")
-        .arg(&script)
-        .env("N06_OUT", &out)
-        .status()
-        .expect("failed to spawn scripts/n06_disasm_audit.sh");
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let out = std::env::temp_dir().join(format!("n06_receipt_{}_{seq}.json", std::process::id()));
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script).env("N06_OUT", &out);
+    let spawn_err = |e: std::io::Error| format!("failed to spawn scripts/n06_disasm_audit.sh: {e}");
+    let status = if std::env::var_os("CTT_VERBOSE").is_some() {
+        cmd.status().map_err(spawn_err)?
+    } else {
+        cmd.output().map_err(spawn_err)?.status
+    };
     let text = std::fs::read_to_string(&out)
-        .expect("N06 receipt unreadable (audit script did not write it)");
+        .map_err(|e| format!("N06 receipt unreadable (audit script did not write it): {e}"))?;
     let _ = std::fs::remove_file(&out);
-    assert!(status.success(), "audit script exited nonzero; receipt: {text}");
-    serde_json::from_str(&text).expect("N06 receipt is not valid typed JSON")
+    if !status.success() {
+        return Err(format!("audit script exited nonzero; receipt: {text}"));
+    }
+    serde_json::from_str(&text).map_err(|e| format!("N06 receipt is not valid typed JSON: {e}"))
 }
 
 /// The N06 court probe (W-NTW §4): runs the real disassembly census and
 /// returns the typed receipt. Verdict mapping lives in
 /// [`DisasmCourt::run`]: `accepted()` -> Pass; typed skip -> Fail with an
 /// honest ScopingRecord disclosure (never a silent pass).
-pub(crate) fn n06_run_court_probe() -> N06Receipt {
+pub(crate) fn n06_run_court_probe() -> Result<N06Receipt, String> {
     run_audit()
 }
 
@@ -232,8 +246,8 @@ pub(crate) fn n06_positive_control() -> bool {
         native: Some(TierReceipt { count: 3, bound: 0, skip_reason: None }),
     };
     // Also: the wire format the script emits must round-trip.
-    let json = serde_json::to_string(&pass).expect("serialize");
-    let back: N06Receipt = serde_json::from_str(&json).expect("deserialize");
+    let Ok(json) = serde_json::to_string(&pass) else { return false };
+    let Ok(back) = serde_json::from_str::<N06Receipt>(&json) else { return false };
 
     pass.accepted()
         && skipped.accepted()
@@ -274,7 +288,23 @@ impl Court for DisasmCourt {
     }
 
     fn run(&self, _candidate: &CandidateRef) -> CourtOutcome {
-        let receipt = n06_run_court_probe();
+        let receipt = match n06_run_court_probe() {
+            Ok(r) => r,
+            Err(_why) => {
+                // Fail closed: an audit that could not run is never a pass.
+                return CourtOutcome {
+                    verdict: Verdict::Fail,
+                    metrics: vec![("accepted", MetricValue::Bool(false))],
+                    scoping: ScopingRecord::partial(
+                        "zero conditional branches in the emitted PN64 step symbol across all tiers",
+                        "objdump census via scripts/n06_disasm_audit.sh",
+                        "audit probe failed before producing a receipt (spawn failure, \
+                         unreadable receipt, nonzero exit, or malformed JSON); surfaced as \
+                         Fail, never a silent pass",
+                    ),
+                };
+            }
+        };
         // Verdict law: ONLY a real Pass is a Pass. A typed skip is an honest
         // Fail carrying the skip disclosure — never a silent pass.
         let verdict = if receipt.status == ReceiptStatus::Pass && receipt.accepted() {
@@ -309,7 +339,7 @@ mod tests {
 
     #[test]
     fn n06_branchless_disasm_census() {
-        let receipt = n06_run_court_probe();
+        let receipt = n06_run_court_probe().expect("N06 audit probe must produce a receipt");
         assert!(
             receipt.accepted(),
             "N06 receipt not accepted: status = {:?}, skip_reason = {:?}, \
