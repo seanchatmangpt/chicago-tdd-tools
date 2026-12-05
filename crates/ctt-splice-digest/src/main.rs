@@ -12,6 +12,17 @@
 //! 4. `--verify` re-reads the artifact, zeroes the slot, recomputes, and
 //!    asserts splice == recompute, length unchanged, digest non-zero.
 //!
+//! Slot forms:
+//! - **Marker-prefixed (preferred)**: the 8-byte `SLOT_MARKER` immediately
+//!   followed by the 32 slot bytes. The marker survives splicing, so `--verify`
+//!   locates the slot once and hashes once (O(artifact)).
+//! - **Legacy bare slot**: a maximal run of exactly 32 zero bytes. Only found
+//!   before splicing; `--verify` of a legacy artifact falls back to a
+//!   self-verifying window search (O(payload x artifact)). Use the marker form.
+//!
+//! Splice writes a temp file in the artifact's directory, fsyncs, copies the
+//! original permissions, then renames over the artifact (atomic replace).
+//!
 //! Fail closed: every failure path is a typed error and exit 1.
 
 use std::fmt;
@@ -20,8 +31,12 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 const SLOT_LEN: usize = 32;
+/// Marker preceding the slot in the marker-prefixed form.
+const SLOT_MARKER: &[u8; 8] = b"CTTDIGv1";
 const WASM_MAGIC: [u8; 4] = *b"\0asm";
 const SECTION_DATA: u8 = 11;
+/// Maximum encoded length of an i32/i64 SLEB128 const operand.
+const MAX_SLEB_LEN: usize = 10;
 
 /// Typed failure surface. Every variant is fail-closed: no silent success.
 #[derive(Debug)]
@@ -44,10 +59,16 @@ enum SpliceError {
     /// A data segment's offset expression is not a supported const form, so
     /// the segment payload cannot be bounded safely.
     UnsupportedSegment { reason: String },
+    /// Section id byte >= 0x80: the wasm binary format encodes section ids as
+    /// a single byte, so a multi-byte LEB128 id is malformed.
+    BadSectionId { id: u8 },
     /// Artifact changed length across splice (must be length-preserving).
     LengthChanged { before: u64, after: u64 },
     /// The spliced slot is all-zero (digest must be non-zero).
     ZeroDigest,
+    /// The slot was located but its bytes differ from BLAKE3(artifact with
+    /// slot zeroed): the artifact was modified after splice, or spliced wrongly.
+    DigestMismatch,
 }
 
 impl fmt::Display for SpliceError {
@@ -73,10 +94,16 @@ impl fmt::Display for SpliceError {
             Self::UnsupportedSegment { reason } => {
                 write!(f, "unsupported data segment form: {reason}")
             }
+            Self::BadSectionId { id } => {
+                write!(f, "malformed section id byte 0x{id:02x} (must be < 0x80)")
+            }
             Self::LengthChanged { before, after } => {
                 write!(f, "artifact length changed: {before} -> {after}")
             }
             Self::ZeroDigest => write!(f, "spliced digest is all-zero"),
+            Self::DigestMismatch => {
+                write!(f, "slot digest does not match BLAKE3 of artifact with slot zeroed")
+            }
         }
     }
 }
@@ -107,14 +134,20 @@ fn find_data_sections(bytes: &[u8]) -> Result<Vec<(usize, usize)>, SpliceError> 
     if bytes.len() < 8 || bytes[..4] != WASM_MAGIC {
         return Err(SpliceError::NotWasm { reason: "missing \\0asm magic".into() });
     }
-    if &bytes[4..8] != &[0x01, 0x00, 0x00, 0x00] {
+    if bytes[4..8] != [0x01, 0x00, 0x00, 0x00] {
         return Err(SpliceError::NotWasm { reason: "unsupported wasm version".into() });
     }
     let mut sections = Vec::new();
     let mut pos = 8usize;
     while pos < bytes.len() {
-        let (id, after_id) = read_leb128_u32(bytes, pos)
+        // Section id is a single byte per the wasm binary format (not LEB128).
+        let id = *bytes
+            .get(pos)
             .ok_or(SpliceError::Unparseable { reason: "truncated section id".into() })?;
+        if id >= 0x80 {
+            return Err(SpliceError::BadSectionId { id });
+        }
+        let after_id = pos + 1;
         let (size, after_size) = read_leb128_u32(bytes, after_id)
             .ok_or(SpliceError::Unparseable { reason: "truncated section size".into() })?;
         let start = after_size;
@@ -122,7 +155,7 @@ fn find_data_sections(bytes: &[u8]) -> Result<Vec<(usize, usize)>, SpliceError> 
             .checked_add(size as usize)
             .filter(|&e| e <= bytes.len())
             .ok_or(SpliceError::Unparseable { reason: format!("section id {id} overruns file") })?;
-        if id as u8 == SECTION_DATA {
+        if id == SECTION_DATA {
             sections.push((start, end));
         }
         pos = end;
@@ -185,6 +218,14 @@ fn active_segment_payloads(
                     if b & 0x80 == 0 {
                         break;
                     }
+                    // SLEB128 of an i64 is at most 10 bytes.
+                    if i - pos >= MAX_SLEB_LEN {
+                        return Err(SpliceError::UnsupportedSegment {
+                            reason: format!(
+                                "segment {seg}: const operand exceeds {MAX_SLEB_LEN} bytes"
+                            ),
+                        });
+                    }
                 }
                 pos = i;
             }
@@ -227,7 +268,7 @@ fn active_segment_payloads(
 /// `SLOT_LEN` bytes within an active segment payload. Runs of other lengths
 /// (including longer than 32) are not candidates — a longer run means the
 /// slot boundary is not identifiable.
-fn find_slot(bytes: &[u8]) -> Result<usize, SpliceError> {
+fn find_zero_slot(bytes: &[u8]) -> Result<usize, SpliceError> {
     let mut candidates: Vec<usize> = Vec::new();
     for body in find_data_sections(bytes)? {
         for (payload_off, payload) in active_segment_payloads(bytes, body)? {
@@ -254,10 +295,75 @@ fn find_slot(bytes: &[u8]) -> Result<usize, SpliceError> {
     }
 }
 
+/// Locates a marker-prefixed slot: the unique occurrence of `SLOT_MARKER` in
+/// an active segment payload, followed by `SLOT_LEN` bytes in the same payload.
+/// `Ok(None)` when no marker occurs (caller falls back to the legacy form).
+fn find_marker_slot(bytes: &[u8]) -> Result<Option<usize>, SpliceError> {
+    // Every occurrence with a full tail, and the subset that looks like a real
+    // slot: tail all-zero (unspliced) or equal to the digest of the artifact
+    // with that tail zeroed (already spliced / re-splice).
+    let mut occurrences: Vec<usize> = Vec::new();
+    for body in find_data_sections(bytes)? {
+        for (payload_off, payload) in active_segment_payloads(bytes, body)? {
+            let need = SLOT_MARKER.len() + SLOT_LEN;
+            if payload.len() < SLOT_MARKER.len() {
+                continue;
+            }
+            for w in 0..=payload.len() - SLOT_MARKER.len() {
+                if payload[w..w + SLOT_MARKER.len()] == SLOT_MARKER[..] {
+                    if w + need > payload.len() {
+                        // Marker bytes without a full slot tail are payload
+                        // data, not a marker.
+                        continue;
+                    }
+                    occurrences.push(payload_off + w + SLOT_MARKER.len());
+                }
+            }
+        }
+    }
+    let candidates: Vec<usize> = occurrences
+        .iter()
+        .copied()
+        .filter(|&slot| {
+            let tail = &bytes[slot..slot + SLOT_LEN];
+            tail.iter().all(|&b| b == 0) || digest_zeroed(bytes, slot).as_bytes() == tail
+        })
+        .collect();
+    match (candidates.len(), occurrences.len()) {
+        (_, 0) => Ok(None),
+        (1, _) => Ok(Some(candidates[0])),
+        // A lone occurrence that matches neither form is a tampered slot:
+        // return it so verify reports DigestMismatch rather than MissingSlot.
+        (0, 1) => Ok(Some(occurrences[0])),
+        (0, n) => Err(SpliceError::AmbiguousSlot { candidates: n }),
+        (n, _) => Err(SpliceError::AmbiguousSlot { candidates: n }),
+    }
+}
+
+/// Locates the slot: marker-prefixed form first, then the legacy bare
+/// exact-32 zero run.
+fn find_slot(bytes: &[u8]) -> Result<usize, SpliceError> {
+    match find_marker_slot(bytes)? {
+        Some(slot) => Ok(slot),
+        None => find_zero_slot(bytes),
+    }
+}
+
+#[cfg(test)]
 fn zeroed_copy(bytes: &[u8], slot: usize) -> Vec<u8> {
     let mut copy = bytes.to_vec();
     copy[slot..slot + SLOT_LEN].fill(0);
     copy
+}
+
+/// BLAKE3 of `bytes` with `slot..slot+SLOT_LEN` treated as zero, hashed as
+/// segments (before, 32 zeros, after) without copying the artifact.
+fn digest_zeroed(bytes: &[u8], slot: usize) -> blake3::Hash {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&bytes[..slot]);
+    hasher.update(&[0u8; SLOT_LEN]);
+    hasher.update(&bytes[slot + SLOT_LEN..]);
+    hasher.finalize()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -268,20 +374,57 @@ fn hex(bytes: &[u8]) -> String {
 /// the slot in place. Length-preserving by construction (32 bytes over 32).
 fn splice(path: &str, bytes: &[u8]) -> Result<String, SpliceError> {
     let slot = find_slot(bytes)?;
-    let digest = blake3::hash(&zeroed_copy(bytes, slot));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .truncate(false)
-        .open(path)
-        .map_err(|source| SpliceError::ArtifactWrite { path: path.to_string(), source })?;
-    use std::io::{Seek, SeekFrom};
-    file.seek(SeekFrom::Start(slot as u64))
-        .map_err(|source| SpliceError::ArtifactWrite { path: path.to_string(), source })?;
-    file.write_all(digest.as_bytes())
-        .map_err(|source| SpliceError::ArtifactWrite { path: path.to_string(), source })?;
-    file.flush()
+    let digest = digest_zeroed(bytes, slot);
+    let mut out = bytes.to_vec();
+    out[slot..slot + SLOT_LEN].copy_from_slice(digest.as_bytes());
+    write_atomic(path, &out)
         .map_err(|source| SpliceError::ArtifactWrite { path: path.to_string(), source })?;
     Ok(hex(digest.as_bytes()))
+}
+
+/// Writes `data` to a temp file beside `path`, fsyncs, copies the original
+/// permissions, and renames over `path`. The temp file is removed on failure.
+fn write_atomic(path: &str, data: &[u8]) -> std::io::Result<()> {
+    // Resolve symlinks so the link's target is replaced, not the link itself.
+    let target = fs::canonicalize(path)?;
+    let perms = fs::metadata(&target)?.permissions();
+    let base = target.file_name().map(std::ffi::OsString::from).unwrap_or_default();
+    let mut attempt = 0u32;
+    let (mut file, tmp) = loop {
+        let mut tmp_name = base.clone();
+        tmp_name.push(format!(".splice-tmp.{}.{attempt}", std::process::id()));
+        let tmp = target.with_file_name(tmp_name);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (file, tmp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 64 => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let result = (|| {
+        file.write_all(data)?;
+        file.set_permissions(perms)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return result;
+    }
+    // Persist the rename: best-effort parent-directory fsync (the artifact is
+    // already replaced; a dir-fsync failure must not fail the run).
+    if let Some(parent) = target.parent() {
+        sync_dir_best_effort(parent);
+    }
+    Ok(())
+}
+
+/// fsyncs a directory, ignoring every error (open or sync).
+fn sync_dir_best_effort(dir: &std::path::Path) {
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
 }
 
 /// Verify mode: re-read, locate the spliced slot, zero it, recompute, and
@@ -296,11 +439,16 @@ fn splice(path: &str, bytes: &[u8]) -> Result<String, SpliceError> {
 fn verify(path: &str, spliced_len_before: usize) -> Result<String, SpliceError> {
     let bytes = fs::read(path)
         .map_err(|source| SpliceError::ArtifactRead { path: path.to_string(), source })?;
-    if find_slot(&bytes).is_ok() {
+    let marker_slot = find_marker_slot(&bytes)?;
+    if marker_slot.is_none() && find_zero_slot(&bytes).is_ok() {
         // An exact-32 zero run still present: the artifact was never spliced.
         return Err(SpliceError::ZeroDigest);
     }
-    let slot = {
+    let slot = if let Some(slot) = marker_slot {
+        // Marker form: slot located once, hashed once below.
+        Ok(slot)
+    } else {
+        // Legacy bare slot: brute-force self-verifying window search.
         let mut candidates: Vec<usize> = Vec::new();
         for body in find_data_sections(&bytes)? {
             for (payload_off, payload) in active_segment_payloads(&bytes, body)? {
@@ -309,7 +457,7 @@ fn verify(path: &str, spliced_len_before: usize) -> Result<String, SpliceError> 
                 }
                 for w in 0..=payload.len() - SLOT_LEN {
                     let candidate = payload_off + w;
-                    let recomputed = blake3::hash(&zeroed_copy(&bytes, candidate));
+                    let recomputed = digest_zeroed(&bytes, candidate);
                     if recomputed.as_bytes() == &bytes[candidate..candidate + SLOT_LEN] {
                         candidates.push(candidate);
                     }
@@ -328,9 +476,9 @@ fn verify(path: &str, spliced_len_before: usize) -> Result<String, SpliceError> 
     if spliced == [0u8; SLOT_LEN] {
         return Err(SpliceError::ZeroDigest);
     }
-    let recomputed = blake3::hash(&zeroed_copy(&bytes, slot));
+    let recomputed = digest_zeroed(&bytes, slot);
     if spliced.as_slice() != recomputed.as_bytes() {
-        return Err(SpliceError::MissingSlot);
+        return Err(SpliceError::DigestMismatch);
     }
     if bytes.len() != spliced_len_before {
         return Err(SpliceError::LengthChanged {
@@ -350,21 +498,59 @@ fn run() -> Result<(), SpliceError> {
     };
     let bytes = fs::read(path)
         .map_err(|source| SpliceError::ArtifactRead { path: path.clone(), source })?;
+    // Length of the module the digest is computed from (the buffer), not a
+    // second read of the path.
     let len_before = bytes.len();
-    let mode;
-    let digest_hex;
-    if verify_mode {
-        digest_hex = verify(path, len_before)?;
-        mode = "verify";
+    let (digest_hex, mode) = if verify_mode {
+        (verify(path, len_before)?, "verify")
     } else {
-        digest_hex = splice(path, &bytes)?;
-        mode = "splice";
-    }
-    println!(
-        "{{\"path\":\"{}\",\"len\":{},\"digest_hex\":\"{}\",\"mode\":\"{}\"}}",
-        path, len_before, digest_hex, mode
-    );
+        let digest = splice(path, &bytes)?;
+        let after = fs::read(path)
+            .map_err(|source| SpliceError::ArtifactRead { path: path.clone(), source })?
+            .len();
+        check_len(len_before, after)?;
+        (digest, "splice")
+    };
+    println!("{}", report_json(path, len_before, &digest_hex, mode));
     Ok(())
+}
+
+/// Splice must be length-preserving: `before` is the digested buffer length.
+fn check_len(before: usize, after: usize) -> Result<(), SpliceError> {
+    if before == after {
+        Ok(())
+    } else {
+        Err(SpliceError::LengthChanged { before: before as u64, after: after as u64 })
+    }
+}
+
+/// Escapes `s` as the body of an RFC 8259 JSON string.
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn report_json(path: &str, len: usize, digest_hex: &str, mode: &str) -> String {
+    format!(
+        "{{\"path\":\"{}\",\"len\":{},\"digest_hex\":\"{}\",\"mode\":\"{}\"}}",
+        json_escape(path),
+        len,
+        digest_hex,
+        mode
+    )
 }
 
 fn main() -> ExitCode {
@@ -391,7 +577,8 @@ mod tests {
 
         let mut seg = vec![0x00]; // flags: active, flat memidx 0
         seg.extend_from_slice(&[0x41, 0x00, 0x0b]); // i32.const 0, end
-        seg.push((payload.len() as u8) & 0x7f); // vector length (1 segment, small payload)
+                                                    // JUSTIFICATION: test code only; payload is 35 bytes
+        seg.push(u8::try_from(payload.len()).unwrap() & 0x7f);
         seg.extend_from_slice(&payload);
 
         let mut data = Vec::new();
@@ -459,6 +646,246 @@ mod tests {
             *b = 0x7f;
         }
         assert!(matches!(find_slot(&wasm), Err(SpliceError::MissingSlot)));
+    }
+
+    fn leb(mut v: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                return out;
+            }
+            out.push(b | 0x80);
+        }
+    }
+
+    /// Builds a wasm with one data section holding one active segment per
+    /// payload, using full multi-byte LEB128 for every length.
+    fn wasm_with_segments(payloads: &[Vec<u8>]) -> Vec<u8> {
+        let mut data = leb(payloads.len() as u32);
+        for p in payloads {
+            data.extend_from_slice(&[0x00, 0x41, 0x00, 0x0b]);
+            data.extend_from_slice(&leb(p.len() as u32));
+            data.extend_from_slice(p);
+        }
+        let mut wasm = WASM_MAGIC.to_vec();
+        wasm.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
+        wasm.push(SECTION_DATA);
+        wasm.extend_from_slice(&leb(data.len() as u32));
+        wasm.extend_from_slice(&data);
+        wasm
+    }
+
+    fn marker_payload(prefix: usize, suffix: usize) -> Vec<u8> {
+        let mut p: Vec<u8> = (0..prefix).map(|i| (i % 251) as u8 | 1).collect();
+        p.extend_from_slice(SLOT_MARKER);
+        p.extend_from_slice(&[0u8; SLOT_LEN]);
+        p.extend((0..suffix).map(|i| (i % 241) as u8 | 1));
+        p
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ctt-splice-digest-{name}"));
+        fs::create_dir_all(&dir).unwrap(); // JUSTIFICATION: test code only
+        dir.join("a.wasm")
+    }
+
+    #[test]
+    fn multibyte_leb_multi_segment_legacy_slot_roundtrip() {
+        // Slot in the second of three segments; payload and section sizes need
+        // 2-byte (and 3-byte) LEB128 lengths.
+        let mut second = vec![0xAA; 300];
+        second.extend_from_slice(&[0u8; SLOT_LEN]);
+        second.extend_from_slice(&[0xBB; 20000]);
+        let wasm = wasm_with_segments(&[vec![1u8; 200], second, vec![2u8; 130]]);
+        assert!(wasm[9] & 0x80 != 0, "section size must be multi-byte LEB128");
+        let path = scratch("legacy-multi");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
+        let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let written = fs::read(&path).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(written.len(), wasm.len());
+        assert_eq!(verify(p, written.len()).unwrap(), digest); // JUSTIFICATION: test code only
+    }
+
+    #[test]
+    fn marker_slot_multibyte_leb_multi_segment_roundtrip_and_mismatch() {
+        let wasm = wasm_with_segments(&[vec![9u8; 150], marker_payload(400, 5000), vec![7u8; 129]]);
+        let path = scratch("marker-multi");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
+
+        // Unspliced marker artifact: slot is zero.
+        assert!(matches!(verify(p, wasm.len()), Err(SpliceError::ZeroDigest)));
+
+        let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(verify(p, wasm.len()).unwrap(), digest); // JUSTIFICATION: test code only
+
+        // Re-splice is idempotent.
+        let again = fs::read(&path).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(splice(p, &again).unwrap(), digest); // JUSTIFICATION: test code only
+
+        // Corrupt a byte outside the slot: DigestMismatch, not MissingSlot.
+        let mut bad = fs::read(&path).unwrap(); // JUSTIFICATION: test code only
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        fs::write(&path, &bad).unwrap(); // JUSTIFICATION: test code only
+        assert!(matches!(verify(p, bad.len()), Err(SpliceError::DigestMismatch)));
+    }
+
+    #[test]
+    fn two_markers_are_ambiguous() {
+        let wasm = wasm_with_segments(&[marker_payload(3, 3), marker_payload(5, 5)]);
+        assert!(matches!(find_slot(&wasm), Err(SpliceError::AmbiguousSlot { candidates: 2 })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn splice_preserves_permissions_and_leaves_no_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let wasm = wasm_with_segments(&[marker_payload(10, 10)]);
+        let path = scratch("perms");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap(); // JUSTIFICATION: test code only
+        splice(path.to_str().unwrap(), &wasm).unwrap(); // JUSTIFICATION: test code only
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777; // JUSTIFICATION: test code only
+        assert_eq!(mode, 0o751);
+        let leftovers = fs::read_dir(path.parent().unwrap()) // JUSTIFICATION: test code only
+            .unwrap() // JUSTIFICATION: test code only
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".splice-tmp."))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn lone_marker_without_tail_falls_back_to_legacy_slot() {
+        // Segment 1: marker bytes with only 5 bytes after (payload data).
+        let mut lone = vec![0x11u8; 4];
+        lone.extend_from_slice(SLOT_MARKER);
+        lone.extend_from_slice(&[0x22u8; 5]);
+        let mut legacy = vec![0x33u8; 10];
+        legacy.extend_from_slice(&[0u8; SLOT_LEN]);
+        legacy.extend_from_slice(&[0x44u8; 10]);
+        let wasm = wasm_with_segments(&[lone, legacy]);
+        assert!(matches!(find_marker_slot(&wasm), Ok(None)));
+        let path = scratch("lone-marker");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
+        let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(verify(p, wasm.len()).unwrap(), digest); // JUSTIFICATION: test code only
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn splice_through_symlink_replaces_target_not_link() {
+        let wasm = wasm_with_segments(&[marker_payload(10, 10)]);
+        let real = scratch("symlink-real");
+        let link = real.with_file_name("link.wasm");
+        let _ = fs::remove_file(&link);
+        fs::write(&real, &wasm).unwrap(); // JUSTIFICATION: test code only
+        std::os::unix::fs::symlink(&real, &link).unwrap(); // JUSTIFICATION: test code only
+        let l = link.to_str().unwrap(); // JUSTIFICATION: test code only
+        let digest = splice(l, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let meta = fs::symlink_metadata(&link).unwrap(); // JUSTIFICATION: test code only
+        assert!(meta.file_type().is_symlink(), "link must remain a symlink");
+        let real_bytes = fs::read(&real).unwrap(); // JUSTIFICATION: test code only
+        assert_ne!(real_bytes, wasm, "target must be spliced");
+        assert_eq!(verify(l, real_bytes.len()).unwrap(), digest); // JUSTIFICATION: test code only
+    }
+
+    #[test]
+    fn big_legacy_payload_verify_is_correct() {
+        let mut payload = vec![0x5Au8; 3000];
+        payload.extend_from_slice(&[0u8; SLOT_LEN]);
+        payload.extend_from_slice(&[0xA5u8; 3000]);
+        let wasm = wasm_with_segments(&[payload]);
+        let path = scratch("big-legacy");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
+        let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(verify(p, wasm.len()).unwrap(), digest); // JUSTIFICATION: test code only
+    }
+
+    #[test]
+    fn json_escape_quote_backslash_newline_and_control() {
+        assert_eq!(json_escape("a\"b"), "a\\\"b");
+        assert_eq!(json_escape("a\\b"), "a\\\\b");
+        assert_eq!(json_escape("a\nb"), "a\\nb");
+        assert_eq!(json_escape("a\u{01}b"), "a\\u0001b");
+        assert_eq!(json_escape("plain/path.wasm"), "plain/path.wasm");
+        let json = report_json("x\"\\\n.wasm", 3, "ab", "splice");
+        assert!(json.starts_with("{\"path\":\"x\\\"\\\\\\n.wasm\",\"len\":3,"));
+    }
+
+    #[test]
+    fn best_effort_dir_fsync_ignores_missing_dir() {
+        // Must return normally (no panic, no error surface) for a dir that
+        // cannot be opened.
+        sync_dir_best_effort(std::path::Path::new("/nonexistent/ctt-splice-no-such-dir"));
+        // And for a real dir.
+        sync_dir_best_effort(&std::env::temp_dir());
+    }
+
+    #[test]
+    fn check_len_detects_change_against_digested_buffer() {
+        assert!(check_len(10, 10).is_ok());
+        assert!(matches!(
+            check_len(10, 11),
+            Err(SpliceError::LengthChanged { before: 10, after: 11 })
+        ));
+    }
+
+    #[test]
+    fn embedded_marker_literal_elsewhere_is_ignored() {
+        // Guest embeds the literal in a string with a non-zero 32-byte tail.
+        let mut decoy = vec![0x11u8; 4];
+        decoy.extend_from_slice(SLOT_MARKER);
+        decoy.extend_from_slice(&[0x55u8; SLOT_LEN]);
+        let wasm = wasm_with_segments(&[decoy, marker_payload(6, 6)]);
+        let slot = find_marker_slot(&wasm).unwrap().unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(&wasm[slot..slot + SLOT_LEN], &[0u8; SLOT_LEN]);
+
+        let path = scratch("decoy-marker");
+        fs::write(&path, &wasm).unwrap(); // JUSTIFICATION: test code only
+        let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
+        let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(verify(p, wasm.len()).unwrap(), digest); // JUSTIFICATION: test code only
+        // Re-splice picks the spliced slot (tail == digest), still unique.
+        let again = fs::read(&path).unwrap(); // JUSTIFICATION: test code only
+        assert_eq!(splice(p, &again).unwrap(), digest); // JUSTIFICATION: test code only
+    }
+
+    #[test]
+    fn two_unspliced_markers_plus_decoy_still_ambiguous() {
+        let mut decoy = SLOT_MARKER.to_vec();
+        decoy.extend_from_slice(&[0x55u8; SLOT_LEN]);
+        let wasm = wasm_with_segments(&[decoy, marker_payload(1, 1), marker_payload(2, 2)]);
+        assert!(matches!(find_slot(&wasm), Err(SpliceError::AmbiguousSlot { candidates: 2 })));
+    }
+
+    #[test]
+    fn multibyte_section_id_refused_not_aliased() {
+        // 0x8B 0x02 is LEB128 0x10B; `as u8` would alias it to the data section id 11.
+        let mut wasm = WASM_MAGIC.to_vec();
+        wasm.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
+        wasm.extend_from_slice(&[0x8B, 0x02, 0x00]);
+        assert!(matches!(find_data_sections(&wasm), Err(SpliceError::BadSectionId { id: 0x8B })));
+    }
+
+    #[test]
+    fn overlong_const_operand_refused() {
+        let mut data = vec![0x01, 0x00, 0x42];
+        data.extend_from_slice(&[0x80u8; 11]);
+        data.extend_from_slice(&[0x00, 0x0b, 0x00]);
+        let mut wasm = WASM_MAGIC.to_vec();
+        wasm.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
+        wasm.push(SECTION_DATA);
+        wasm.extend_from_slice(&leb(data.len() as u32));
+        wasm.extend_from_slice(&data);
+        assert!(matches!(find_slot(&wasm), Err(SpliceError::UnsupportedSegment { .. })));
     }
 
     #[test]

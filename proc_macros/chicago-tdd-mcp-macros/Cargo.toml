@@ -1,6 +1,6 @@
 [package]
 name = "chicago-tdd-mcp-macros"
-version = "26.7.1"
+version = "26.11.30"
 publish = false
 edition = "2021"
 description = "Proc-macro attributes for chicago-tdd-mcp MCP testing"

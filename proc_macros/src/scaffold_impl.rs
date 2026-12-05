@@ -11,7 +11,7 @@ use syn::{
     LitStr, Result, Token,
 };
 
-use crate::path_resolver::{extract_ticket_id, workspace_root};
+use crate::path_resolver::{extract_ticket_id, validate_workspace_relative, workspace_root};
 
 struct ScaffoldArgs {
     ticket_lit: LitStr,
@@ -47,6 +47,15 @@ pub fn scaffold_impl(input: TokenStream) -> TokenStream {
 
     let ticket_val = args.ticket_lit.value();
     let test_val = args.test_lit.value();
+
+    // Reject absolute paths and `..` before touching the filesystem.
+    for (val, lit) in [(&ticket_val, &args.ticket_lit), (&test_val, &args.test_lit)] {
+        if let Err(msg) = validate_workspace_relative(val) {
+            return syn::Error::new(lit.span(), format!("chicago-tdd-tools: {msg}"))
+                .into_compile_error()
+                .into();
+        }
+    }
 
     // Resolve workspace root from CARGO_MANIFEST_DIR
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());

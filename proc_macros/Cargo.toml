@@ -1,6 +1,6 @@
 [package]
 name = "chicago-tdd-tools-proc-macros"
-version = "26.11.17"
+version = "26.11.30"
 edition = "2021"
 authors = ["KNHK Team"]
 license = "MIT"

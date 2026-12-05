@@ -13,7 +13,7 @@ use syn::{
     Ident, ItemFn, LitStr, Result, Token,
 };
 
-use crate::path_resolver::{extract_ticket_id, workspace_root};
+use crate::path_resolver::{extract_ticket_id, validate_workspace_relative, workspace_root};
 
 struct ChicagoTestArgs {
     ticket_lit: LitStr,
@@ -47,7 +47,6 @@ pub fn chicago_test_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
     let func = syn::parse_macro_input!(item as ItemFn);
 
     let ticket_val = args.ticket_lit.value();
-    let scaffold_fn_val = args.scaffold_fn_lit.value();
 
     // Audit W8 (re-applied after the wave-7 checkout incident): an async or
     // parameterized fn silently mis-expanded under the plain #[test] wrapper;
@@ -65,11 +64,39 @@ pub fn chicago_test_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
         return err.into_compile_error().into();
     }
 
+    // The wrapper discards the body's value, so a non-unit return type would
+    // silently drop it; refuse instead.
+    if !matches!(func.sig.output, syn::ReturnType::Default) {
+        let err = syn::Error::new_spanned(
+            &func.sig.output,
+            "chicago_test! only supports test fns returning `()`",
+        );
+        return err.into_compile_error().into();
+    }
+
+    if let Err(msg) = validate_workspace_relative(&ticket_val) {
+        let err = syn::Error::new(args.ticket_lit.span(), format!("chicago-tdd-tools: {msg}"));
+        return err.into_compile_error().into();
+    }
+
     // Resolve workspace root and validate ticket exists
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
     let manifest_path = std::path::Path::new(&manifest_dir);
     let root = workspace_root(manifest_path).unwrap_or_else(|| manifest_path.to_path_buf());
     let ticket_path = root.join(&ticket_val);
+
+    // Derive test name: chicago_cc_NNN_<original>. Checked BEFORE the
+    // filesystem existence check so the clearer naming error wins.
+    let Some(ticket_id) = extract_ticket_id(&ticket_val) else {
+        let err = syn::Error::new(
+            args.ticket_lit.span(),
+            format!(
+                "chicago-tdd-tools: cannot derive a ticket id from \"{ticket_val}\"; \
+                 the ticket filename must contain `CC-<digits>` (e.g. CC-001-login.md)"
+            ),
+        );
+        return err.into_compile_error().into();
+    };
 
     if !ticket_path.exists() {
         let msg = format!(
@@ -80,9 +107,6 @@ pub fn chicago_test_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
         let err = syn::Error::new(args.ticket_lit.span(), msg);
         return err.into_compile_error().into();
     }
-
-    // Derive test name: chicago_cc_NNN_<original>
-    let ticket_id = extract_ticket_id(&ticket_val).unwrap_or_else(|| "unknown".to_string());
     let ticket_slug = ticket_id.to_lowercase().replace('-', "_");
     let original_name = func.sig.ident.to_string();
     let test_name_str = format!("chicago_{ticket_slug}_{original_name}");
@@ -90,9 +114,6 @@ pub fn chicago_test_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let ticket_id_lit = LitStr::new(&ticket_id, Span::call_site());
     let scaffold_fn_lit = args.scaffold_fn_lit;
-
-    // suppress unused variable warning for scaffold_fn_val
-    let _ = scaffold_fn_val;
 
     let body = &func.block;
     let attrs = &func.attrs;

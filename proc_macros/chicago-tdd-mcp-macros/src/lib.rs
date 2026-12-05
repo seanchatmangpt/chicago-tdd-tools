@@ -18,7 +18,12 @@
 //! Binary resolution order:
 //! 1. `OCLNR_MCP_BIN` env var (or the env var named by `env = "..."` argument)
 //! 2. `which` lookup by binary name
-//! 3. Test is skipped (not failed) if neither resolves
+//! 3. Test FAILS if neither resolves, unless `CHICAGO_MCP_ALLOW_MISSING_BIN=1` is set,
+//!    in which case it is skipped with a stderr note
+//!
+//! The generated test returns `Result<(), Box<dyn Error>>`; spawn and handshake
+//! errors are returned (no `expect`). The declared parameter pattern (e.g.
+//! `mut session`) is bound to the initialized session by value.
 
 use proc_macro::TokenStream;
 use quote::quote;
@@ -66,8 +71,8 @@ impl Parse for TestArgs {
 
 /// Attribute macro that wires MCP server harness setup/teardown around a test.
 ///
-/// The decorated async function must accept exactly one argument of type
-/// `chicago_tdd_mcp::McpSession<chicago_tdd_mcp::Ready>`.
+/// The decorated async function may accept one argument of type
+/// `chicago_tdd_mcp::McpSession<chicago_tdd_mcp::Ready>`, bound under its declared name.
 #[proc_macro_attribute]
 pub fn mcp_server_test(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args = parse_macro_input!(attr as TestArgs);
@@ -75,7 +80,36 @@ pub fn mcp_server_test(attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let fn_name = &func.sig.ident;
     let fn_body = &func.block;
+    let fn_attrs = &func.attrs;
     let bin_name = &args.bin;
+
+    // Bind the declared parameter (pattern, e.g. `mut session`) to the session;
+    // zero params is allowed, more than one is refused.
+    let param_binding = match func.sig.inputs.len() {
+        0 => quote! {},
+        1 => match func.sig.inputs.first() {
+            Some(syn::FnArg::Typed(pt)) => {
+                let pat = &pt.pat;
+                quote! { let #pat = _mcp_session; }
+            }
+            _ => {
+                return syn::Error::new_spanned(
+                    &func.sig.inputs,
+                    "mcp_server_test fn must not take `self`",
+                )
+                .into_compile_error()
+                .into();
+            }
+        },
+        _ => {
+            return syn::Error::new_spanned(
+                &func.sig.inputs,
+                "mcp_server_test fn must accept at most one argument (the session)",
+            )
+            .into_compile_error()
+            .into();
+        }
+    };
 
     // Env var name: explicit `env = "..."` or uppercase bin name + _BIN
     let env_var = args
@@ -83,8 +117,9 @@ pub fn mcp_server_test(attr: TokenStream, item: TokenStream) -> TokenStream {
         .unwrap_or_else(|| format!("{}_BIN", bin_name.to_uppercase().replace('-', "_")));
 
     let expanded = quote! {
+        #(#fn_attrs)*
         #[tokio::test]
-        async fn #fn_name() {
+        async fn #fn_name() -> ::std::result::Result<(), ::std::boxed::Box<dyn ::std::error::Error>> {
             // Resolve binary: env var first, then PATH lookup
             let bin_path: Option<String> = std::env::var(#env_var).ok().or_else(|| {
                 which::which(#bin_name).ok().map(|p| p.display().to_string())
@@ -93,30 +128,37 @@ pub fn mcp_server_test(attr: TokenStream, item: TokenStream) -> TokenStream {
             let bin_path = match bin_path {
                 Some(p) => p,
                 None => {
-                    eprintln!(
-                        "Skipping {}: binary `{}` not found (set {} or put it in PATH)",
+                    // A missing binary is a failure unless explicitly opted out.
+                    if std::env::var("CHICAGO_MCP_ALLOW_MISSING_BIN").as_deref() == Ok("1") {
+                        eprintln!(
+                            "Skipping {}: binary `{}` not found (CHICAGO_MCP_ALLOW_MISSING_BIN=1)",
+                            stringify!(#fn_name), #bin_name
+                        );
+                        return Ok(());
+                    }
+                    return Err(format!(
+                        "{}: binary `{}` not found (set {} or put it in PATH; \
+                         set CHICAGO_MCP_ALLOW_MISSING_BIN=1 to skip)",
                         stringify!(#fn_name), #bin_name, #env_var
-                    );
-                    return;
+                    ).into());
                 }
             };
 
-            let mut cmd = tokio::process::Command::new(&bin_path);
+            let cmd = tokio::process::Command::new(&bin_path);
             let harness = chicago_tdd_mcp::McpServerHarnessBuilder::new(cmd)
                 .spawn()
                 .await
-                .expect("failed to spawn MCP server");
+                .map_err(|e| format!("failed to spawn MCP server: {e}"))?;
 
-            let mut session = chicago_tdd_mcp::McpSession::new(harness)
+            let _mcp_session = chicago_tdd_mcp::McpSession::new(harness)
                 .initialize()
                 .await
-                .expect("MCP initialize handshake failed");
+                .map_err(|e| format!("MCP initialize handshake failed: {e}"))?;
 
-            let run = async move {
-                let session = &mut session;
-                #fn_body
-            };
+            #param_binding
+            let run = async move #fn_body;
             run.await;
+            Ok(())
         }
     };
 
