@@ -101,6 +101,11 @@ Modules are organized into capability groups for better discoverability and main
 - `conformance`: POWL conformance subsystem — DSL loading, model validation, PN64 replay, structured verdict reporting, and reachability state-space analysis (requires `conformance` feature)
   - Submodules: bcinr, guest_seal, guest_telemetry, guest_yield, loader, net, report, session
 
+- `rig_compiler`: Sovereign Rig Compiler (`ctdd-rig`) — compiles an admitted `ctdd.rig.v1` manifest plus SUT cartography into a deterministic `RigPlan`; digital-twin birds, WASM guest kernels, adversarial/saboteur campaigns, OCEL telemetry, NATO court evaluation, sealed `SovereignDossierBundle` (requires `rig-compiler`, which implies `all-assurance`)
+  - Submodules (src/rig_compiler/mod.rs): adversarial, cartographer, digital_twin, error, graphlaw, manifest, pipeline, saboteur, telemetry, wasm_sut
+
+**Crate-root module gates** (src/lib.rs:190-207): `cli_proof` (`cli-proof`), `conformance` (`conformance`), `ledger` (`ledger`), `nato` (`nato`), `rig_compiler` (`rig-compiler`) are `#[cfg(feature)]`-gated; `core`, `integration`, `observability`, `operator_registry`, `sector_stacks`, `swarm`, `testing`, `validation`, `macros` are always declared (their inner submodules carry their own gates). Note (src/lib.rs prelude comments): `ledger::signing` is gated under `nato`, so `Signer`, `KeyStore`, `SealVerdict`, `SealedDossier` need `nato`, not just `ledger`.
+
 **Proof & Domains** (top-level):
 - `cli_proof`: CLI proof testing — real boundary-crossing harness primitives (requires `cli-proof` feature)
 - `sector_stacks`: Sector reference stacks — demo-grade Chatman Equation worked examples per sector (synthetic data)
@@ -121,9 +126,10 @@ sealed STANAG-4107 dossier at `docs/nato/NATO_STANAG_4107_DOSSIER.json`).
 
 Most modules have no dependencies (zero-cost). Optional features are feature-gated. Internal types avoid external dependencies.
 
-**Dependency Graph**: lib.rs → core (fixture, async_fixture, builders, assertions, macros, state, const_assert, type_level, alert, config, contract, receipt, invariants, fail_fast, verification_pipeline), testing (property, mutation, snapshot, concurrency, cli, generator, effects, state_machine, continuous_learning), validation (coverage, guards, jtbd, performance, thermal, advanced_phases), observability (otel, weaver, unified, fixtures, receipt), integration (testcontainers), swarm (wave, composition, coordinator, member, task, test_orchestrator). Most modules have no dependencies (zero-cost). Optional features are feature-gated. Internal types avoid external dependencies.
+**Dependency Graph**: lib.rs → core (fixture, async_fixture, builders, assertions, macros, state, const_assert, type_level, alert, config, contract, receipt, invariants, fail_fast, verification_pipeline), testing (property, mutation, snapshot, concurrency, cli, generator, effects, state_machine, continuous_learning), validation (coverage, guards, jtbd, performance, thermal, advanced_phases), observability (otel, weaver, unified, fixtures, receipt), integration (testcontainers), swarm (wave, composition, coordinator, member, task, test_orchestrator); feature-gated crate-root modules: conformance, ledger, nato, rig_compiler, cli_proof; always-declared: operator_registry, sector_stacks. Most modules have no dependencies (zero-cost). Optional features are feature-gated. Internal types avoid external dependencies.
 
 **Assurance feature edges** (per `Cargo.toml` feature declarations):
+- `rig-compiler` → `all-assurance` + `dep:tempfile`; `all-assurance` → `conformance` + `ledger` + `nato`
 - `conformance`: zero-dependency feature (`conformance = []`) — POWL/PN64 kernel
 - `ledger` → `dep:blake3` + `receipt-validation` (which itself pulls `dep:blake3`) — CTRT wire + sealing
 - `nato` → `ledger` + `conformance` + `dep:ml-dsa` (+ `zeroize`, `getrandom`) — 20-court matrix with ML-DSA-65 dossier sealing
@@ -131,7 +137,38 @@ Most modules have no dependencies (zero-cost). Optional features are feature-gat
 
 ## Feature Flags
 
-**default**: Core framework with `logging` feature enabled. **Core features**: `mutation-testing`, `async`, `benchmarking`. **Testing features**: `property-testing`, `snapshot-testing`, `fake-data`, `concurrency-testing`, `parameterized-testing`, `cli-testing`. **Observability features**: `otel`, `weaver` (requires otel). **Integration features**: `testcontainers`. **Feature groups**: `testing-extras` (property-testing, snapshot-testing, fake-data), `testing-full` (all testing features), `observability-full` (otel, weaver), `integration-full` (testcontainers, weaver).
+Source of truth: `Cargo.toml` `[features]` (:177-349). **default** = `["logging"]`.
+
+| Feature | Expands to | Gates |
+|---|---|---|
+| `logging` | `dep:log` | alert/log integration |
+| `mutation-testing`, `benchmarking`, `guest-abi-v1`, `combinatorial-plan-cli`, `conformance` | `[]` | mutation module; benches; legacy guest ABI v1; `ctdd_combinatorial_plan` bin; `conformance` module |
+| `async` | `dep:tokio` | `core::async_fixture` |
+| `property-testing` | `dep:proptest`, `dep:arbitrary` | `testing::property` |
+| `snapshot-testing` | `dep:insta` | `testing::snapshot` |
+| `fake-data` | `dep:fake` | fake data builders |
+| `concurrency-testing` | `dep:loom` | `testing::concurrency` |
+| `parameterized-testing` | `dep:rstest` | `param_test!`, `rstest` re-export |
+| `cli-testing` | `dep:trycmd` | `testing::cli` |
+| `cli-proof` | `dep:tempfile` | `cli_proof` |
+| `otel` | `dep:tokio` | `observability::otel` |
+| `weaver` | `otel`, opentelemetry, opentelemetry_sdk, opentelemetry-otlp, tempfile | `observability::weaver`; `weaver_smoke` bin |
+| `testcontainers` | `dep:testcontainers` | `integration::testcontainers` |
+| `ocel-generation` | wasm4pm-compat, dashmap, tracing, blake3 | `observability::ocel` |
+| `ocel-generation-discovery` | `ocel-generation`, `wasm4pm-compat/wasm4pm` | OCEL process discovery |
+| `ocel-ingest` / `-json` / `-xml` | `ocel-generation` / `ocel-ingest` / `ocel-ingest` | OCEL 2.0 ingestion bridge |
+| `receipt-validation` | `dep:blake3` | `observability::receipt` |
+| `ledger` | `dep:blake3`, `receipt-validation` | `ledger` |
+| `nato` | `ledger`, `conformance`, ml-dsa, zeroize, getrandom | `nato`; `run_court` bin; `ledger::signing` |
+| `all-assurance` | `conformance`, `ledger`, `nato` | umbrella |
+| `rig-compiler` | `all-assurance`, `dep:tempfile` | `rig_compiler` |
+| `wasm-guest` | `conformance` | hermetic WASM guest surface (`guest_telemetry` also needs `ocel-ingest`) |
+| `powl-bcinr` | `conformance` | RESERVED NO-OP (bridge compiled out; bcinr-powl dep unwired) |
+| `uuid-v4` | `dep:uuid` | v4 UUID ids (host-side) |
+
+**Feature groups**: `testing-extras` (property-testing, snapshot-testing, fake-data), `testing-full` (property-testing, snapshot-testing, mutation-testing, concurrency-testing, parameterized-testing, cli-testing, fake-data), `observability-full` (otel, weaver), `integration-full` (testcontainers, weaver).
+
+UNVERIFIED: per-submodule inner `cfg` gates under `src/*/mod.rs` were not re-read for this table; the gates listed are those named in `src/lib.rs` and `Cargo.toml`.
 
 **Rationale**: Users include only what they need. Reduces compile time, binary size.
 

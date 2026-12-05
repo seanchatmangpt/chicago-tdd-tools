@@ -6,6 +6,16 @@ Comprehensive reference for all timeout SLAs in chicago-tdd-tools project.
 
 All tasks have explicit timeout SLAs to prevent hangs and ensure fast feedback. Timeouts are enforced at multiple layers: task-level (Unix `timeout` command), test-level (ntest crate, tokio::time::timeout), and test-runner (cargo-nextest profiles).
 
+## Source of Truth
+
+The `Justfile` is the source of truth for every task timeout; this page and the CLAUDE.md timeout table are derived from it. Values re-read from `Justfile` on 2026-11-29: `check` 30s (:37), `build` 5s, `build-release` 30s, `clean` 5s, `fmt` 30s, `lint-clippy` 300s + `lint-dylint` 300s, `test` 300s, `test-unit` 300s + 300s (two commands: workspace minus chicago-claims, then chicago-claims), `test-integration` 60s, `test-doc` 60s, `audit`/`audit-outdated` 15s, `docs` 20s, `docs-build` 180s, `docs-check` 10s, `docs-coverage` 90s, `coverage`/`coverage-report` 600s, `coverage-tarpaulin` 900s, `test-conformance`/`test-ledger`/`test-ocel-ingest` 120s, `test-rig` 300s + 600s, `test-nato` 300s, `test-assurance-integration` 600s per command, `check-feature-matrix` 300s per command, `verify-hermetic` 600s per command, `check-mutation-gate` 3600s, `weaver-smoke` 30s, `weaver-bootstrap` 60s.
+
+Recipe composition (Justfile): `pre-commit` = timeout-check, fmt, lint, test-unit, dead-code-check; `ci` = timeout-check, fmt, lint, test-unit, docs-check, audit-all, check-feature-matrix; `dev` = timeout-check, check, fmt, test-unit; `all` = timeout-check, build, test, lint; `release` = release-validate, ci, docs-build. The "expected total" figures in the Workflow SLAs section below predate these compositions and are UNVERIFIED estimates; sum the recipe timeouts above for the real ceilings.
+
+Tick budget: `HOT_PATH_TICK_BUDGET = 8` (src/validation/performance.rs:53). Per src/validation/performance.rs module docs, a tick is platform-dependent (on aarch64 ~1 ns wall time from the generic timer, not a CPU cycle).
+
+Nextest (`.config/nextest.toml`): default profile slow-timeout 5s (terminate-after 1) with overrides of 120s, 60s, 120s, 60s on selected tests (overrides' filters not re-read: UNVERIFIED); `integration` profile 30s.
+
 ## Test SLAs
 
 **Unit Tests**: 5s per test (nextest default profile) execution. Actual: ~0.05s (well under SLA). Profile: `default` in `.config/nextest.toml`. Tasks: `test`, `test-unit`. Note: Excludes testcontainers integration tests (too slow, require Docker).
@@ -74,7 +84,7 @@ _Correction (W27 probe)_: the hook installer is NOT retired — `scripts/install
 
 **180s for Documentation (docs-build)**: Documentation generation can take 10-20s, not part of normal iteration, only run for releases.
 
-**30s for Coverage**: Coverage analysis computationally expensive, can take 10-30s for larger projects, manual task only, not part of commit/push verification.
+**600s/900s for Coverage** (Justfile; the earlier "30s" figure was stale): Coverage analysis computationally expensive, manual task only, not part of commit/push verification.
 
 ## Fail-Fast Hardening Patterns
 

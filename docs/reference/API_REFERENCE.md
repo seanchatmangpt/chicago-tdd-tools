@@ -708,21 +708,36 @@ shared receipt model plus insurance-claims and academic peer-review sectors.
 
 ## prelude
 
-Re-exports commonly used items. Feature-gated exports.
+Source: `src/lib.rs:300-416`. Re-exports commonly used items; feature-gated exports noted.
 
-**Core**: `assertions::*`, `builders::*`, `fixture::*`, `guards::*`, `jtbd::*`, `performance::*`, `state::*`, `alert::*`.
+**Always**: modules `alert, assertions, async_fixture, builders, const_assert, contract, fail_fast, fixture, governance, invariants, receipt, state, test_utils, type_level, verification_pipeline` (from `core`); globs of `core::{assertions, builders, fixture, governance, state}` and `validation::*`; `ReceiptJsonError`, `SwarmError`, `PipelineError`; `testing::effects::*`, `testing::state_machine::*`, `swarm::test_orchestrator::*`; declarative macros `alert_critical/debug/info/success/warning`, `assert_approx_eq, assert_contains, assert_eq_msg, assert_err, assert_fail, assert_guard_constraint, assert_in_range, assert_json_eq, assert_matches, assert_not_contains, assert_ok, assert_subset, assert_superset, assert_within_tick_budget, async_test, async_test_with_timeout, fixture_test, fixture_test_with_timeout, performance_test, source_location, test`. Proc macros (`tdd_test`, `fixture`, `chicago_test`, `TestBuilder`, `scaffold!`) are NOT in the prelude.
 
-**Optional**: 
-- `otel::*` (otel feature)
-- `property::*` (property-testing feature)
-- `mutation::*` (mutation-testing feature)
-- `snapshot::*` (snapshot-testing feature)
-- `concurrency::*` (concurrency-testing feature)
-- `cli::*` (cli-testing feature)
-- `weaver::*` (weaver feature)
-- `testcontainers::*` (testcontainers feature)
+**Feature-gated**:
+- `property-testing`: `testing::property::*`; `mutation-testing`: `testing::mutation::*`; `snapshot-testing`: `testing::snapshot::*`; `concurrency-testing`: `testing::concurrency::*`; `cli-testing`: `testing::cli::*`
+- `otel`: `MetricValidator, OtelError, OtelValidationError, OtelValidationResult, SpanValidator`
+- `weaver`: `WeaverError, WeaverValidationError, WeaverValidationResult`
+- `otel` or `weaver`: `ObservabilityError, ObservabilityResult, ObservabilityTest`
+- `testcontainers`: `ContainerClient, ExecResult, GenericContainer, TestcontainersError, TestcontainersResult`
+- `cli-proof`: `CliHarness, CliOutput, ReceiptAssertions, SabotageFixture, TempWorkspace`
+- `conformance`: `ConformanceError, ConformanceReport, ConformanceSession, Deviation, Phase, ReplaySummary, ReportOutcome, YieldStatus`
+- `ledger`: `DossierBuilder, DossierRoot, LedgerError, LedgerExitCode, SealError, ChainedCourtReceipt, CourtReceiptV1`
+- `nato`: `DossierWireError, key_id, KeyStore, SealVerdict, SealedDossier, Signer, run_court, ControlResult, Court, CourtId, CourtReceipt, Pillar, ScopingRecord, Verdict, COURT_NAMES`
 
 **Usage**: `use chicago_tdd_tools::prelude::*;`.
+
+## Crate-root re-exports
+
+Source: `src/lib.rs:164-275`.
+
+**Proc macros**: `chicago_test`, `fixture`, `scaffold`, `tdd_test`, `TestBuilder`; `rstest` (`parameterized-testing`).
+
+**Types**: `AssertionBuilder`, `ValidatedAssertion`, `GenericTestDataBuilder`, `ValidatedTestDataBuilder`; `global_registry`, `GuardType`, `OperatorDescriptor`, `OperatorProperties`, `OperatorRegistry`; `academic`, `claims`, `OperationReceipt`, `OperationStatus`, `SectorOperation`; `ComposedOperation`, `OperationChain`, `SwarmCoordinator`, `SwarmMember`, `TaskReceipt`, `TaskRequest`, `TaskStatus`; `CoveragePercentage`, `CoveredCount`, `TotalCount`, `ScenarioIndex`, `ValidatedTickBudget`.
+
+**Typed error channels**: always `BuilderError`, `GovernanceError`, `ReceiptJsonError`, `PipelineError`, `SwarmError`, `StateMachineError`; `DossierWireError` (`nato`); `SealError` (`ledger` or `nato`); `OtelError` (`otel`); `WeaverError` (`weaver`); `RigError` (`rig-compiler`).
+
+**Module aliases** (backward compat): `alert, assertions, builders, const_assert, fail_fast, fixture, governance, invariants, state`, `generator, mutation, property`, `coverage, guards, jtbd, performance`; gated: `async_fixture` (`async`), `testcontainers`, `otel`, `cli` (`cli-testing`), `concurrency` (`concurrency-testing`), `snapshot` (`snapshot-testing`); `weaver::types::WeaverLiveCheck`, `WeaverValidationError`, `WeaverValidationResult` (`weaver`); `ObservabilityError/Result/Test` (`otel` or `weaver`). Note: the crate-root name `fixture` is the attribute macro; the fixture types live at `core::fixture`.
+
+**Feature-gated top-level modules**: `cli_proof`, `conformance`, `ledger`, `nato`, `rig_compiler` (RigError, ExternalSutKernel, RigPipelineBuilder, SovereignDossierBundle, verify_sovereign_bundle; see src/rig_compiler/mod.rs).
 
 ## Summary
 

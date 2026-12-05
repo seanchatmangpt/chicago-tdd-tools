@@ -354,10 +354,11 @@ with categories: [examples/README.md](examples/README.md).
   `powl-bcinr = ["conformance"]`) but the bridge is compiled out
   (`#[cfg(any())]` in src/conformance/bcinr.rs:44) and `validate_bcinr`
   (validate.rs:166) is a stub. Enabling it contributes zero items.
-- **NATO dossier receipts are not all real-run.** Of the 20 receipt files,
-  16 are synthetic control-stub receipts (`cr-control-*`, subject
-  `"control-subject"`) exercising the dossier generator; four courts (N08,
-  N12, N14, N15) mint real-run receipts via their `CTT_EMIT_RECEIPTS=1`
+- **NATO dossier receipts are real-run as of v26.11.30.** The synthetic
+  control-stub receipts (16 files carrying `cr-control-*` ids, subject
+  `"control-subject"`) were retired this release — synthetic court stubs
+  are a release disqualifier. All 20 courts (N01–N20) mint real-run
+  receipts via their `CTT_EMIT_RECEIPTS=1`
   emitters. Spec-scale figures (2^64 SMT, 10M dudect, 100M SEU) are
   evidence-class targets; courts deliver the bounded/calibrated equivalent
   and record the mapping in each `ScopingRecord`.

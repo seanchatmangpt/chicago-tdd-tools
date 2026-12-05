@@ -405,18 +405,18 @@ just coverage                # Coverage report
 
 ## Recent Highlights
 
-- **v26.10.12**: Current workspace version — conformance kernel (pn64/POWL), court-receipt ledger (BLAKE3/Merkle/ML-DSA-65), 20-court NATO assurance matrix, zero-import WASM guest, merger-matrix fixtures
+- **v26.11.30**: Current workspace version (`Cargo.toml:3`); highlights below from v26.10.12 apply — conformance kernel (pn64/POWL), court-receipt ledger (BLAKE3/Merkle/ML-DSA-65), 20-court NATO assurance matrix, zero-import WASM guest, merger-matrix fixtures
 - **v26.9.x**: Signing-key rotation + dependabot hardening (see `docs/security/signing-key-rotation-v26.9.24.md`; no [26.9.x] CHANGELOG section exists — pointer corrected by W27 probe)
 - **v26.6.121**: OCEL 2.0 process mining, governance module, wave orchestration, 43 YAWL patterns
 - **v26.6.30**: Proc macros exposed in public API
 - **v26.6.29**: Track E feedback loop with Weaver integration
 - **v26.6.24**: BLAKE3 receipt chain validation + OCEL utilities
 
-See `CHANGELOG.md` for full history.
+See `docs/releases/CHANGELOG.md` for full history (no root `CHANGELOG.md` exists).
 
 ---
 
-**Version:** 26.10.12 | **Updated:** 2026-10-12 | **Principle:** Compile-time prevention > runtime detection
+**Version:** 26.11.30 (`Cargo.toml:3`) | **Updated:** 2026-11-29 | **Principle:** Compile-time prevention > runtime detection
 
 ## Annealing Doctrine (repo clauses)
 

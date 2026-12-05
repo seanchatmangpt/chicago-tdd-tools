@@ -5,6 +5,86 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [26.11.30]
+
+Scope note: written from reading on-disk manifests and sources only; no git log consulted, so
+the release date is UNVERIFIED.
+
+### Release hygiene (lane V4, observed 2026-11-30)
+
+- Version uniformity: `proc_macros/chicago-tdd-mcp-macros` bumped 26.7.1 → 26.11.30
+  (manifest + `Cargo.lock` entry; `cargo metadata --offline --locked` exit 0 after the
+  change). Every workspace member manifest and its `Cargo.lock` entry now reads
+  26.11.30; `package.toml` reads 26.11.30. Non-members (`crates/chicago-lints` 0.1.0,
+  `crates/chicago-tdd-lsp` 26.7.1) are outside the workspace by design
+  (`Cargo.toml` `exclude`) and are not part of the uniformity claim.
+- Stale killed-candidate identifier purged from `EXAMPLES.md`, `examples/README.md`,
+  `docs/testing/TEST_STATUS_2025_12_01.md`, and this changelog (the skipped candidate
+  never released; its section is renamed below). Audit: `grep -rn` for the killed
+  candidate identifier over all release-surface manifests/docs exits 1 (no matches).
+- `README.md` honest-limitations bullet updated: the synthetic `cr-control-*` dossier
+  receipts are described as retired as of this release; all 20 courts mint real-run
+  receipts (stub retirement owned by lane R4).
+- `Justfile` `test-rig`: made hermetic (`--locked --offline`, `CARGO_NET_OFFLINE=true`)
+  and lists all 18 rig round-trip suites plus `run_court_cli_tests` (added
+  `rig_daniel_lithography`, `rig_armstrong_patrol`, `rig_armstrong_dissimilar_voter`,
+  `rig_mccord_loopback`, `rig_mccord_stream_historian`, `rig_rustcore_guest_machine`).
+- `.github/workflows/ci.yml`: new `rig-release` gate job on the pinned toolchain
+  (nightly-2026-04-15) running `cargo check --workspace --all-targets --offline
+  --locked`, `just lint-clippy`, and `just test-rig`; wired into the Andon aggregate
+  as a critical signal.
+- Warning fixes: unused `EMPTY` in the four chicago-claims mutation fixtures
+  (`baseline_correct.rs`, `left_only.rs`, `right_only.rs`, `overwrite.rs`) is now
+  referenced by a compile-time law `const _: () = assert!(EMPTY == 0);` in every compile
+  mode; unreachable `other => panic!` match arms removed from
+  `crates/ctt-wasm-guest/tests/zero_import.rs` and
+  `crates/merger-guests/tests/zero_import.rs` (`GuestAuditStatus`/`SkipKind` are
+  fully covered by the two preceding arms — the arms were dead code).
+- `Cargo.toml` `run_court` bin comment corrected to canonical-TOML output (the binary
+  no longer serializes JSON).
+
+### Changed
+
+- Version 26.11.30 at `Cargo.toml:3`; same value on `crates/chicago-tdd-mcp`, `crates/chicago-claims`,
+  `crates/ctt-splice-digest`, `crates/ctt-wasm-guest`, `crates/merger-guests`.
+- `package.toml`, `spec-harness/Cargo.toml`, `crates/cng/Cargo.toml` and `CLAUDE.md` aligned to
+  26.11.30.
+
+### Added (present on disk)
+
+- `src/observability/ocel/export.rs` (feature `ocel-ingest-json`): `to_ocel2_json`,
+  `write_ocel2_json_file`, `OcelExportError`; emits OCEL 2.0 spec arrays plus the `ocel:*`
+  projection read by `import_json.rs`. Documented in `docs/OCEL.md`.
+
+## [Skipped candidate] - never released (prior section)
+
+Scope note: written from reading only. No git log was consulted, so per-release dates and
+the split between 26.11.16, 26.11.17 and the skipped candidate are UNVERIFIED. The skipped
+candidate never shipped; its version identifier is purged from the release per the
+v26.11.30 no-stale-identifier gate.
+
+### Verified by reading
+
+- Workspace version at the time of reading was the skipped candidate (`Cargo.toml:3`, per
+  `CLAUDE.md`); that candidate was killed before release.
+- `docs/jira/v26.11.16/migration-plan.md` (Standing: UNVERIFIED) records an in-flight, uncommitted
+  `src/bin/run_court.rs` binary with `tests/run_court_cli_tests.rs`, and modifications to
+  `src/conformance/validate.rs`. Both files exist on disk now (`src/bin/run_court.rs` present).
+- `docs/jira/v26.11.17/code-alignment.md` (Standing: PASS) records a code-alignment snapshot at
+  HEAD 8f764ae9d488ab2d585adcd7810634bf0458a749 (1058 tracked files, 172 tracked docs markdown).
+- Present in source: `src/conformance/` (pn64, model, loader, validate, session, report, net,
+  bcinr, guest, guest_seal, guest_yield, guest_telemetry) and `src/ledger/` (receipt, proof,
+  dossier, dossier_wire, error).
+- Court receipts N01..N20 live in `docs/receipts/` (see `docs/receipts/README.md`).
+- Signing keys were rotated out of the tree (2026-09-24 record:
+  `docs/security/signing-key-rotation-v26.9.24.md`); see `docs/security/ADVISORIES.md`.
+
+### UNVERIFIED
+
+- Whether `run_court` was committed and in which release.
+- Contents of `crates/` beyond what was read; no per-crate changes are claimed.
+- Any behavior change in `src/conformance` or `src/ledger` between 26.10.12 and 26.11.30.
+
 ## [26.10.12] - 2026-10-11
 
 ### Waves 49-50 addendum (2026-10-12, typed-error completion + hygiene)

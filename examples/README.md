@@ -1,6 +1,6 @@
 # Chicago TDD Tools - Examples
 
-**Version:** 26.10.12 | **Updated:** 2026-10-11
+**Version:** 26.11.30 | **Updated:** 2026-11-29
 
 This directory contains comprehensive examples demonstrating Chicago TDD Tools usage, organized using the [Diátaxis framework](https://diataxis.fr/) for technical documentation.
 
@@ -377,7 +377,7 @@ cargo run --example swarm_coordination
 
 ---
 
-### 14. Star TOML Configuration Testing (`star-toml/main.rs` (demonstrates typed refusal: exits 1 on an invalid config by design))
+### 14. Star TOML Configuration Testing (`star-toml/main.rs`, example name `star_toml`; exits 1 on an invalid config by design)
 
 How to parse, validate, and layer TOML configurations with fail-fast admission.
 
@@ -887,6 +887,6 @@ Found an issue or have a suggestion? Please [open an issue](https://github.com/s
 
 **Quality is the default. Prevention beats detection.**
 
-*Version 26.10.12 | Updated 2026-10-11 | Team KNHK | License MIT*
+*Version 26.11.30 | Updated 2026-11-29 | Team KNHK | License MIT*
 
 `merger_matrix/` — merger-matrix fixtures used by the conformance kernel courts (v26.10.12); reference data, not a runnable example.

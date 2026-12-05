@@ -1,6 +1,6 @@
 # Chicago TDD Tools - Examples Quick Reference
 
-**Version:** 26.10.12 | **For complete documentation:** [examples/README.md](examples/README.md)
+**Version:** 26.11.30 | **For complete documentation:** [examples/README.md](examples/README.md)
 
 Quick reference for all examples organized by the [Diátaxis framework](https://diataxis.fr/).
 
@@ -50,6 +50,11 @@ Solve specific testing problems:
 | [cli_testing.rs](examples/cli_testing.rs) | CLI app testing | `cli-testing` | `cargo test --features cli-testing --example cli_testing` |
 | [testcontainers_example.rs](examples/testcontainers_example.rs) | Docker integration | `testcontainers` | `cargo run --example testcontainers_example --features testcontainers` |
 | [otel_weaver_testing.rs](examples/otel_weaver_testing.rs) | Observability validation | `otel,weaver` | `cargo test --features otel,weaver --example otel_weaver_testing` |
+| [fail_fast_verification.rs](examples/fail_fast_verification.rs) | 12-phase fail-fast verification pipeline | None | `cargo run --example fail_fast_verification` |
+| [rdf_validation.rs](examples/rdf_validation.rs) | RDF-driven operation validation | None | `cargo run --example rdf_validation` |
+| [swarm_coordination.rs](examples/swarm_coordination.rs) | Multi-sector swarm coordination, task receipts | None | `cargo run --example swarm_coordination` |
+| [conformance_quickstart.rs](examples/conformance_quickstart.rs) | POWL model + OCEL64 stream conformance verdict | `conformance` | `cargo run --example conformance_quickstart --features conformance` |
+| [star-toml/main.rs](examples/star-toml/main.rs) | Layered TOML config admission (exits 1 on invalid config by design) | None | `cargo run --example star_toml -- --config examples/star-toml/samples/default.toml` |
 
 ---
 
@@ -63,6 +68,10 @@ Understand concepts and philosophy:
 | [advanced_features.rs](examples/advanced_features.rs) | Type-level guarantees, zero-cost abstractions | `cargo run --example advanced_features` |
 | [hyper_advanced_microkernel.rs](examples/hyper_advanced_microkernel.rs) | μ-kernel verification substrate: contracts, thermal paths, receipts, swarm orchestration | `cargo run --example hyper_advanced_microkernel` |
 | [all_phases_pipeline.rs](examples/all_phases_pipeline.rs) | Complete 12-phase hyper-advanced verification pipeline | `cargo run --example all_phases_pipeline` |
+| [sector_stacks_workflows.rs](examples/sector_stacks_workflows.rs) | Academic-publishing and claims sector workflows with receipts | `cargo run --example sector_stacks_workflows` |
+| [operator_registry.rs](examples/operator_registry.rs) | Global operator registry, guard types, pattern queries | `cargo run --example operator_registry` |
+
+`examples/merger_matrix/` holds fixtures for the conformance kernel courts; it is reference data, not a runnable example.
 
 ---
 
@@ -226,4 +235,4 @@ fixture_test!(my_test, fixture, {
 
 **Quality is the default. Prevention beats detection.**
 
-*Version 26.10.12 | Team KNHK | License MIT*
+*Version 26.11.30 | Team KNHK | License MIT*

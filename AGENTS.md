@@ -106,6 +106,17 @@ The dependency chain begins at `GALL-012`; each checkpoint depends on exactly it
 
 ## Required commands
 
+Toolchain pins and the raw-cargo exception:
+
+- `rust-toolchain.toml` pins `nightly-2026-04-15`; it applies to every `just` recipe and any
+  `cargo`/`rustc` run from the repo root without a `+toolchain` override.
+- `nightly-2026-06-22` appears only in the explicit `rustc +nightly-2026-06-22` command for
+  `src/bin/ctdd_combinatorial_plan.rs` below; the `+` override beats `rust-toolchain.toml`
+  for that command only.
+- `CLAUDE.md` says "always `just`, never raw `cargo`" for routine development. The raw
+  `cargo test --manifest-path .../generated/Cargo.toml` and `rustc` lines below are the
+  explicit exception: those targets are outside the Justfile.
+
 Standards cell:
 
 ```bash
