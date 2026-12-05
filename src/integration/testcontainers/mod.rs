@@ -758,14 +758,9 @@ pub mod implementation {
                         Command::new("docker").args(["rm", "-f", &container_id]).output();
                     if let Err(e) = cleanup_result {
                         // Log cleanup failure but don't fail the operation (container creation already failed)
-                        #[allow(clippy::print_stderr)]
-                        // JUSTIFICATION: best-effort cleanup diagnostic; no logger context
-                        // guaranteed at this call site.
-                        {
-                            eprintln!(
-                                "⚠️  WARNING: Failed to cleanup container {container_id} after start failure: {e}"
-                            );
-                        }
+                        crate::alert_warning!(format!(
+                            "Failed to cleanup container {container_id} after start failure: {e}"
+                        ));
                     }
                     return Err(TestcontainersError::CreationFailed(format!(
                         "Failed to start container: {}\n   ⚠️  STOP: Container start failed\n   💡 FIX: Check container logs and Docker daemon\n   Error: {}",
@@ -944,16 +939,16 @@ pub mod implementation {
                     Command::new("docker").args(["rm", "-f", container_id]).output();
                 if let Err(e) = cleanup_result {
                     // Log cleanup failure but don't panic (Drop must not panic)
-                    eprintln!(
-                        "⚠️  WARNING: Failed to cleanup Docker CLI container {container_id}: {e}"
-                    );
+                    crate::alert_warning!(format!(
+                        "Failed to cleanup Docker CLI container {container_id}: {e}"
+                    ));
                 } else if let Ok(output) = cleanup_result {
                     // Log if cleanup command failed (non-zero exit code)
                     if !output.status.success() {
                         let stderr = String::from_utf8_lossy(&output.stderr);
-                        eprintln!(
-                            "⚠️  WARNING: Container cleanup command failed for {container_id}: {stderr}"
-                        );
+                        crate::alert_warning!(format!(
+                            "Container cleanup command failed for {container_id}: {stderr}"
+                        ));
                     }
                 }
                 // Note: We ignore cleanup errors because container may already be removed or Docker unavailable

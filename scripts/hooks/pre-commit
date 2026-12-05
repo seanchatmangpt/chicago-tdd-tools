@@ -44,10 +44,11 @@ for FILE in $STAGED_FILES; do
         continue
     fi
 
-    # Check if file is test-only (has #[cfg(test)])
-    if grep -q '#\[cfg(test)\]' "$FILE" 2>/dev/null; then
-        continue
-    fi
+    # Exemption covers only added lines at/after a #[cfg(test)] whose next
+    # non-blank, non-attribute line is a `mod` block (trailing test module);
+    # `#[cfg(test)] use ...` before production code exempts nothing. LIM=0: no exemption.
+    LIM=$(awk 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) {print pl; f=1; exit} p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; pl=NR; next} END{if (!f) print 0}' "$FILE" 2>/dev/null || true)
+    LIM=${LIM:-0}
 
     # Count unwrap()/expect() calls in added lines.
     #
@@ -68,10 +69,10 @@ for FILE in $STAGED_FILES; do
     # Counting: grep -c prints 0 AND exits 1 on zero matches; the old
     # `|| echo 0` emitted a second 0, corrupting the integer test ("0\n0").
     # `|| true` keeps set -e alive; ${:-0} normalizes the empty result.
-    UNWRAPS=$(git diff --cached "$FILE" | grep -E '^\+' | grep -c '\.unwrap[(]' 2>/dev/null || true)
+    UNWRAPS=$(git diff --cached -U0 "$FILE" | awk -v lim="$LIM" '/^@@/{match($0,/\+[0-9]+/); ln=substr($0,RSTART+1,RLENGTH-1)+0; next} /^\+\+\+/{next} /^\+/{ if ((lim==0 || ln<lim) && $0 ~ /\.unwrap[(]/) n++; ln++ } END{print n+0}')
     UNWRAPS=${UNWRAPS:-0}
 
-    EXPECTS=$(git diff --cached "$FILE" | grep -E '^\+' | grep -c '\.expect[(]' 2>/dev/null || true)
+    EXPECTS=$(git diff --cached -U0 "$FILE" | awk -v lim="$LIM" '/^@@/{match($0,/\+[0-9]+/); ln=substr($0,RSTART+1,RLENGTH-1)+0; next} /^\+\+\+/{next} /^\+/{ if ((lim==0 || ln<lim) && $0 ~ /\.expect[(]/) n++; ln++ } END{print n+0}')
     EXPECTS=${EXPECTS:-0}
 
     if [ "$UNWRAPS" -gt 0 ] || [ "$EXPECTS" -gt 0 ]; then
