@@ -1,0 +1,214 @@
+# 60-wire.ttl -- byte-layout shapes driven by sh:order. Public vocabularies only (rdf, rdfs, owl,
+# xsd, sh). Private shape/class/path names are ni:///blake3;PLACEHOLDER-wire-<slug> IRIs; field
+# shapes are blank nodes.
+#
+# Source: src/ledger/receipt.rs (module doc + B_* consts, COURT_RECORD_LEN=352), src/ledger/dossier_wire.rs
+#         (record[..304] content, [304..320] zero trailer, [320..352] stored hash),
+#         src/conformance/session.rs + guest.rs (OCEL64 bits 7:0 activity, 15:8 tick).
+#
+# Encoding of layout (public predicates only):
+#   - field position  : sh:order (1-based)
+#   - presence        : every field property carries sh:minCount 1 (a node lacking a field
+#                       does not conform; an empty record is not vacuously valid).
+#   - offset / width  : rdfs:comment "offset=<n> width=<w>" (ABSOLUTE record byte offset = header 16
+#                       + body-relative offset from receipt.rs; OCEL64 uses bit units, stated in comment)
+#   - fixed width     : machine-readable by datatype.
+#       * byte arrays use xsd:hexBinary; sh:minLength/sh:maxLength count HEX CHARACTERS of the
+#         lexical form = 2 * bytes (e.g. 32-byte hash => 64). Not byte counts.
+#       * fixed-width integers use xsd:unsignedByte (1), xsd:unsignedShort (2), xsd:unsignedLong (8);
+#         all multi-byte integers are little-endian on the wire (receipt.rs).
+#       * sh:hasValue uses a literal typed with the SAME datatype as sh:datatype (term equality in
+#         SHACL: "0"^^xsd:unsignedByte != 0 as xsd:integer, so an integer-typed hasValue would be
+#         unsatisfiable alongside sh:datatype xsd:unsignedByte).
+#
+# NOTE (targets): no sh:targetNode / example instance is bound here. Public vocabulary offers no
+#   way to mint a canonical record instance without a private namespace; instances are supplied by
+#   the data graph under validation and selected via sh:targetClass.
+#
+# CTRT 352-byte record, sum of widths (sh:order 1..22):
+#   header : 4 magic + 2 version + 1 flags + 1 reserved + 8 body_len                  = 16
+#   body   : 8 reserved + 32 subject + 32 parent + 8 ts + 8 run + 8 ticks + 8 wall
+#            + 1 thermal + 1 outcome + 1 budget + 1 pad + 32 control + 32 metadata
+#            + 32 prev_self + 84 name(usable) + 16 zero trailer                       = 304
+#            (receipt.rs: name field NAME_LEN=100 B at body[204..304]; last 16 are the zero trailer)
+#   chain  : 32 chain_hash                                                            = 32
+#   total  : 16 + 304 + 32 = 352  (receipt.rs const_assert: COURT_RECORD_LEN 352 == 320 + 32)
+#   re-verified: body = 8+32+32+8+8+8+8 (=104) + 4 (=108) + 96 (=204) + 84 + 16 (=304).
+#
+# OCEL64 word, 64 bits: session.rs defines ONLY bits 15:0 (activity 8 + tick 8). Bits 63:16 have no
+#   layout in the Rust source (UNSUPPORTED reserved span); encoded as a single 48-bit span so the
+#   sum is 8+8+48 = 64.
+
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+
+<ni:///blake3;PLACEHOLDER-wire-ontology>
+    a owl:Ontology ; rdfs:label "chicago-tdd-tools wire layouts" .
+
+<ni:///blake3;PLACEHOLDER-wire-class-ctrt-record> a rdfs:Class ;
+    rdfs:comment "352-byte chained CTRT court record." .
+<ni:///blake3;PLACEHOLDER-wire-class-ocel64-word> a rdfs:Class ;
+    rdfs:comment "64-bit OCEL64 event word." .
+
+<ni:///blake3;PLACEHOLDER-wire-shape-ctrt-record> a sh:NodeShape ;
+    sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ctrt-record> ;
+    sh:property
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-magic> ; sh:order 1 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 8 ; sh:maxLength 8 ;
+      sh:hasValue "43545254"^^xsd:hexBinary ;
+      rdfs:comment "offset=0 width=4 magic b\"CTRT\" = 43545254" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-version> ; sh:order 2 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedShort ;
+      sh:minInclusive "0"^^xsd:unsignedShort ; sh:maxInclusive "65535"^^xsd:unsignedShort ;
+      sh:hasValue "1"^^xsd:unsignedShort ;
+      rdfs:comment "offset=4 width=2 u16 LE version = 1 (range 0..65535 explicit; hasValue pins 1)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-flags> ; sh:order 3 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "255"^^xsd:unsignedByte ;
+      rdfs:comment "offset=6 width=1 u8;bit0 positive_control_present, bit1 fail_closed" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-header-reserved> ; sh:order 4 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ; sh:hasValue "0"^^xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "255"^^xsd:unsignedByte ;
+      rdfs:comment "offset=7 width=1 reserved, must be 0" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-body-len> ; sh:order 5 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ; sh:hasValue "304"^^xsd:unsignedLong ;
+      rdfs:comment "offset=8 width=8 u64 LE body_len = 304" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-body-reserved> ; sh:order 6 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 16 ; sh:maxLength 16 ;
+      sh:hasValue "0000000000000000"^^xsd:hexBinary ;
+      rdfs:comment "offset=16 width=8 body reserved, must be 0 (body-relative 0..8)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-subject-hash> ; sh:order 7 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=24 width=32 subject_hash (body-relative 8..40)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-parent-receipt-hash> ; sh:order 8 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=56 width=32 parent_receipt_hash (body 40..72); chain prev" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-timestamp-ms> ; sh:order 9 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ;
+      rdfs:comment "offset=88 width=8 u64 LE timestamp_ms (body 72..80)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-run-id> ; sh:order 10 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ;
+      rdfs:comment "offset=96 width=8 u64 LE run_id (body 80..88)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-total-ticks> ; sh:order 11 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ;
+      rdfs:comment "offset=104 width=8 u64 LE total_ticks (body 88..96)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-wall-ms> ; sh:order 12 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ;
+      rdfs:comment "offset=112 width=8 u64 LE wall_ms (body 96..104)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-thermal> ; sh:order 13 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "2"^^xsd:unsignedByte ;
+      rdfs:comment "offset=120 width=1 thermal 0 Hot, 1 Warm, 2 Cold (body 104)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-outcome> ; sh:order 14 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "4"^^xsd:unsignedByte ;
+      rdfs:comment "offset=121 width=1 outcome 0 Pass,1 Fail,2 Skip,3 Error,4 Refused (body 105)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-budget-met> ; sh:order 15 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "1"^^xsd:unsignedByte ;
+      rdfs:comment "offset=122 width=1 budget_met 0 or 1 (body 106)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-padding> ; sh:order 16 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ; sh:hasValue "0"^^xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "255"^^xsd:unsignedByte ;
+      rdfs:comment "offset=123 width=1 padding must be 0 (body 107)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-positive-control> ; sh:order 17 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=124 width=32 positive_control (body 108..140)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-metadata-digest> ; sh:order 18 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=156 width=32 metadata_digest (body 140..172)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-prev-self-hash> ; sh:order 19 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=188 width=32 prev_self_hash (body 172..204)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-name> ; sh:order 20 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 168 ; sh:maxLength 168 ;
+      rdfs:comment "offset=220 width=84 NUL-padded UTF-8 name, NAME_MAX = 100 - 16 = 84 (body 204..288)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-zero-trailer> ; sh:order 21 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 32 ; sh:maxLength 32 ;
+      sh:hasValue "00000000000000000000000000000000"^^xsd:hexBinary ;
+      rdfs:comment "offset=304 width=16 zero trailer, unhashed; non-zero = TrailerTampered (T7)" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-chain-hash> ; sh:order 22 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:hexBinary ; sh:minLength 64 ; sh:maxLength 64 ;
+      rdfs:comment "offset=320 width=32 BLAKE3(parent_receipt_hash || record[0..304])" ] .
+
+# ------------------------------------------------------------------ OCEL64 (64 bits)
+# Offsets/widths below are in BITS.
+
+<ni:///blake3;PLACEHOLDER-wire-shape-ocel64-word> a sh:NodeShape ;
+    sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ocel64-word> ;
+    sh:property
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-activity-id> ; sh:order 1 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "255"^^xsd:unsignedByte ;
+      rdfs:comment "bit-offset=0 bit-width=8 bits [7:0] activity id (verb), matched against transition tid" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-tick> ; sh:order 2 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedByte ;
+      sh:minInclusive "0"^^xsd:unsignedByte ; sh:maxInclusive "255"^^xsd:unsignedByte ;
+      rdfs:comment "bit-offset=8 bit-width=8 bits [15:8] tick, must equal prev_tick + 1 mod 256" ] ,
+    [ sh:path <ni:///blake3;PLACEHOLDER-wire-path-upper-bits> ; sh:order 3 ;
+      sh:minCount 1 ; sh:maxCount 1 ;
+      sh:datatype xsd:unsignedLong ;
+      sh:minInclusive "0"^^xsd:unsignedLong ; sh:maxInclusive "281474976710655"^^xsd:unsignedLong ;
+      rdfs:comment "bit-offset=16 bit-width=48 bits [63:16] reserved: UNSUPPORTED (source defines no OCEL64 layout above bit 15). Sum 8+8+48 = 64. Max 2^48-1 = 281474976710655." ] .
+
+# ------------------------------------------------------------------ Exemplar instances
+# PLACEHOLDER exemplars: one conforming instance per shape so neither shape is vacuous
+# (zero focus nodes). Values are synthetic, not real records or digests.
+
+<ni:///blake3;PLACEHOLDER-wire-exemplar-ctrt-record>
+    a <ni:///blake3;PLACEHOLDER-wire-class-ctrt-record> ;
+    <ni:///blake3;PLACEHOLDER-wire-path-magic> "43545254"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-version> "1"^^xsd:unsignedShort ;
+    <ni:///blake3;PLACEHOLDER-wire-path-flags> "3"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-header-reserved> "0"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-body-len> "304"^^xsd:unsignedLong ;
+    <ni:///blake3;PLACEHOLDER-wire-path-body-reserved> "0000000000000000"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-subject-hash> "abababababababababababababababababababababababababababababababab"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-parent-receipt-hash> "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-timestamp-ms> "1000"^^xsd:unsignedLong ;
+    <ni:///blake3;PLACEHOLDER-wire-path-run-id> "1"^^xsd:unsignedLong ;
+    <ni:///blake3;PLACEHOLDER-wire-path-total-ticks> "10"^^xsd:unsignedLong ;
+    <ni:///blake3;PLACEHOLDER-wire-path-wall-ms> "5"^^xsd:unsignedLong ;
+    <ni:///blake3;PLACEHOLDER-wire-path-thermal> "0"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-outcome> "0"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-budget-met> "1"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-padding> "0"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-positive-control> "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-metadata-digest> "1212121212121212121212121212121212121212121212121212121212121212"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-prev-self-hash> "3434343434343434343434343434343434343434343434343434343434343434"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-name> "6e616d650000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-zero-trailer> "00000000000000000000000000000000"^^xsd:hexBinary ;
+    <ni:///blake3;PLACEHOLDER-wire-path-chain-hash> "5656565656565656565656565656565656565656565656565656565656565656"^^xsd:hexBinary .
+
+<ni:///blake3;PLACEHOLDER-wire-exemplar-ocel64-word>
+    a <ni:///blake3;PLACEHOLDER-wire-class-ocel64-word> ;
+    <ni:///blake3;PLACEHOLDER-wire-path-activity-id> "1"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-tick> "2"^^xsd:unsignedByte ;
+    <ni:///blake3;PLACEHOLDER-wire-path-upper-bits> "0"^^xsd:unsignedLong .

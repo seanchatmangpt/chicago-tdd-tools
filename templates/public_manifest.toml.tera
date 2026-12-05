@@ -1,0 +1,185 @@
+---
+to: manifests/public_manifest.toml
+force: true
+sparql:
+  manifest_plan: |
+    PREFIX dcterms: <http://purl.org/dc/terms/>
+    PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+    PREFIX p-plan:  <http://purl.org/net/p-plan#>
+    SELECT ?plan_id ?schema_version
+    WHERE {
+      ?plan a oslc_qm:TestPlan , p-plan:Plan ;
+            dcterms:identifier ?plan_id ;
+            dcterms:conformsTo ?schema_version .
+    }
+    ORDER BY ?plan_id
+  manifest_stages: |
+    PREFIX p-plan:  <http://purl.org/net/p-plan#>
+    PREFIX rdfs:    <http://www.w3.org/2000/01/rdf-schema#>
+    SELECT (STR(?step) AS ?iri) ?label (STR(?pred) AS ?preceded_by) (COUNT(?anc) AS ?order)
+    WHERE {
+      ?step a p-plan:Step ; rdfs:label ?label .
+      OPTIONAL { ?step p-plan:isPrecededBy ?pred }
+      OPTIONAL { ?step p-plan:isPrecededBy+ ?anc }
+    }
+    GROUP BY ?step ?label ?pred
+    ORDER BY ?order ?label
+  manifest_budgets: |
+    PREFIX dcterms: <http://purl.org/dc/terms/>
+    PREFIX rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+    PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+    SELECT ?id (STR(?v) AS ?value)
+    WHERE {
+      ?plan a oslc_qm:TestPlan ; dcterms:requires ?b .
+      ?b dcterms:identifier ?id ; rdf:value ?v .
+    }
+    ORDER BY ?id
+  manifest_envelopes: |
+    PREFIX dcterms:    <http://purl.org/dc/terms/>
+    PREFIX rdfs:       <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX sh:         <http://www.w3.org/ns/shacl#>
+    PREFIX ssn:        <http://www.w3.org/ns/ssn/>
+    PREFIX ssn-system: <http://www.w3.org/ns/ssn/systems/>
+    PREFIX qudt:       <http://qudt.org/schema/qudt/>
+    PREFIX oslc_rm:    <http://open-services.net/ns/rm#>
+    SELECT ?id ?signal (STR(?mn) AS ?min_bound) (STR(?mx) AS ?max_bound) ?action ?unit
+    WHERE {
+      ?e a oslc_rm:Requirement ;
+         dcterms:identifier ?id ;
+         dcterms:subject ?signal ;
+         sh:minInclusive ?mn ;
+         sh:maxInclusive ?mx ;
+         dcterms:type ?action .
+      OPTIONAL {
+        ?r a ssn-system:OperatingRange ;
+           ssn:forProperty ?prop ;
+           qudt:lowerBound ?lb .
+        ?prop rdfs:label ?signal .
+        ?lb qudt:unit ?u .
+      }
+      BIND(COALESCE(STRAFTER(STR(?u), "http://qudt.org/vocab/unit/"), "") AS ?unit)
+    }
+    ORDER BY ?id
+  manifest_survival: |
+    PREFIX rdfs:       <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX ssn:        <http://www.w3.org/ns/ssn/>
+    PREFIX ssn-system: <http://www.w3.org/ns/ssn/systems/>
+    PREFIX qudt:       <http://qudt.org/schema/qudt/>
+    SELECT ?signal (STR(?v) AS ?max_value) (STRAFTER(STR(?u), "http://qudt.org/vocab/unit/") AS ?unit)
+    WHERE {
+      ?s a ssn-system:SurvivalRange ;
+         ssn:forProperty ?prop ;
+         qudt:upperBound ?ub .
+      ?prop rdfs:label ?signal .
+      ?ub qudt:numericValue ?v ; qudt:unit ?u .
+    }
+    ORDER BY ?signal
+  manifest_courts: |
+    PREFIX dcterms: <http://purl.org/dc/terms/>
+    PREFIX earl:    <http://www.w3.org/ns/earl#>
+    PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+    SELECT ?id (STR(?court) AS ?iri)
+    WHERE {
+      ?plan a oslc_qm:TestPlan ; dcterms:references ?court .
+      ?court a earl:TestCriterion ; dcterms:identifier ?id .
+    }
+    ORDER BY ?id
+---
+{%- macro num(v) -%}
+{%- set s = v | string -%}
+{%- if "." in s or "e" in s or "E" in s -%}{{ s }}{%- else -%}{{ s }}.0{%- endif -%}
+{%- endmacro num -%}
+# Projection of ontology/public/{25-manifest-admission,20-birds}.ttl. Do not hand-edit.
+# Keys sorted alphabetically within every table; numbers are lexical (no locale); every
+# ni: IRI is emitted verbatim as a string. Sections map to loader fields as follows
+# (loader = RigManifest, src/rig_compiler/manifest.rs, serde; unknown tables are ignored):
+#   [rig]                   id, schema_version -> RigHeader.id / .schema_version
+#                           (profile, standard NOT projected: no graph fact)
+#   [contracts]             max_stack_bytes, tick_budget_us, wcet_budget_us -> ContractsSpec
+#                           (bus_protocol, zero_heap_after_boot, zero_rss_drift, patrol_cycles,
+#                           delivered_patrol_cycles NOT projected: no graph fact)
+#   [[envelopes]]           -> RigManifest.envelopes (SafetyEnvelope: id, signal, min_bound,
+#                           max_bound, fail_closed_action)
+#   [adversarial]           nato_courts -> AdversarialSpec.nato_courts (names "N01".."N20",
+#                           as resolve_nato_courts expects; the ni: IRIs are in [[earl.assertion]])
+#   [p_plan]/[[p_plan.step]]                 -> no loader field (stage order is graph-only)
+#   [[ssn_system.operating_range]]           -> no loader field (superset of [[envelopes]] + unit)
+#   [[ssn_system.survival_range]]            -> no loader field (loader reads budgets only)
+#   [[earl.assertion]]                       -> no loader field (court IRIs, graph-only)
+#   [sec.data_integrity_proof]               -> omitted (see bottom)
+# MISMATCH: the loader also requires [sut], [birds], [sealing] and the unprojected keys above;
+# this file alone fails RigManifest::from_toml_str with ManifestParse until those facts exist
+# in the graph. Nothing is invented here.
+
+[adversarial]
+nato_courts = [{% for c in manifest_courts %}"{{ c.id }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+
+[contracts]
+{%- for b in manifest_budgets %}
+{{ b.id }} = {{ b.value }}
+{%- endfor %}
+
+{% for e in manifest_envelopes -%}
+[[envelopes]]
+fail_closed_action = "{{ e.action }}"
+id = "{{ e.id }}"
+max_bound = {{ self::num(v=e.max_bound) }}
+min_bound = {{ self::num(v=e.min_bound) }}
+signal = "{{ e.signal }}"
+
+{% endfor -%}
+[p_plan]
+{%- for b in manifest_budgets %}{% if b.id == "tick_budget_us" %}
+frame_period_us = {{ b.value }}
+{%- endif %}{% endfor %}
+{%- for p in manifest_plan %}
+id = "{{ p.plan_id }}"
+schema_version = "{{ p.schema_version }}"
+{%- endfor %}
+{%- for b in manifest_budgets %}{% if b.id == "wcet_budget_us" %}
+wcet_budget_us = {{ b.value }}
+{%- endif %}{% endfor %}
+
+{% for s in manifest_stages -%}
+[[p_plan.step]]
+iri = "{{ s.iri }}"
+label = "{{ s.label }}"
+order = {{ s.order }}
+{%- if s.preceded_by %}
+preceded_by = "{{ s.preceded_by }}"
+{%- endif %}
+
+{% endfor -%}
+{%- for p in manifest_plan -%}
+[rig]
+id = "{{ p.plan_id }}"
+schema_version = "{{ p.schema_version }}"
+
+{% endfor -%}
+{% for c in manifest_courts -%}
+[[earl.assertion]]
+id = "{{ c.id }}"
+test = "{{ c.iri }}"
+
+{% endfor -%}
+{% for e in manifest_envelopes -%}
+[[ssn_system.operating_range]]
+action = "{{ e.action }}"
+id = "{{ e.id }}"
+max_bound = {{ self::num(v=e.max_bound) }}
+min_bound = {{ self::num(v=e.min_bound) }}
+signal = "{{ e.signal }}"
+{%- if e.unit %}
+unit = "{{ e.unit }}"
+{%- endif %}
+
+{% endfor -%}
+{% for r in manifest_survival -%}
+[[ssn_system.survival_range]]
+max_value = {{ self::num(v=r.max_value) }}
+signal = "{{ r.signal }}"
+unit = "{{ r.unit }}"
+
+{% endfor -%}
+# [sec.data_integrity_proof] omitted: signature material is produced at sealing time
+# (ML-DSA, see [sealing]), never projected from the ontology.
