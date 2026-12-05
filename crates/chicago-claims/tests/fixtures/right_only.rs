@@ -6,9 +6,12 @@
 pub const FAULT_A: u32 = 0b0001;
 pub const FAULT_B: u32 = 0b0010;
 pub const EMPTY: u32 = 0;
+/// Compile-time law: the zero element is literally `0` (also keeps `EMPTY`
+/// referenced in every compile mode; see `baseline_correct.rs`).
+const _: () = assert!(EMPTY == 0);
 
 /// Corrupted union: always returns `b`, `a` is never consulted.
-pub fn union(_a: u32, b: u32) -> u32 {
+pub const fn union(_a: u32, b: u32) -> u32 {
     b
 }
 

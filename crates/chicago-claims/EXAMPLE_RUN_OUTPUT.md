@@ -43,6 +43,20 @@ Delta:
 This report does NOT claim: object-code branchlessness of the scanned implementation (source-level AST evidence only, no disassembly performed); universal unforgeability or semantic correctness of any method body (syntax presence only, no proof of behavior); absence of runtime allocation or any other runtime property (no execution trace was collected). See FAQ #4, #13, #14 for the full evidence-scope caveats this report inherits.
 ```
 
+## Other checked-in claims (corrected exit codes)
+
+Earlier revisions of this file implied exit `0` for the zero-mutant claims. Under the
+current exit table (see `README.md`), a structural scan alone is never `Alive`:
+
+| Claim | Exit | Standing |
+|-------|------|----------|
+| `cmca-observatory-proposal-only` | 2 | `Unknown(NoMutantEvidence)` |
+| `cmca-rejection-invariance` | 2 | `Unknown(NoMutantEvidence)` |
+| `cmca-fault-union-production` | 3 | `PartialAlive(..)`: required evidence file `cmca-fault-union-production-mutation.md` is absent |
+
+These rows are derived from the exit table and the claims' declared evidence, not from a
+fresh captured run (UNVERIFIED by execution this session).
+
 ## What this run demonstrates
 
 - The `syn`-based scanner (`src/scan.rs`) parsed the real, unmodified

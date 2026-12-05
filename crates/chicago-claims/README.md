@@ -39,11 +39,12 @@ faults_local` (empty set = zero), as implemented by `NumericFaultSet` in
      chicago-claims -- --ignored`). See "Generalizing mutant execution" below.
 4. **Reconciliation into typed standing** (`src/reconcile.rs`): combines the
    scan result and mutant classifications into one of `Alive`,
-   `PartialAlive(..)`, `Blocked(..)`, or `Unknown`.
+   `PartialAlive(..)`, `Blocked(..)`, or `Unknown(UnknownReason)` (for example
+   `Unknown(NoMutantEvidence)`).
 5. **A human-readable report** (`src/report.rs`) and a **CLI**
    (`src/bin/chicago-claims-verify.rs`) that runs the whole loop against a
-   claim TOML file and prints the report, exiting nonzero if the standing is
-   `Blocked`.
+   claim TOML file and prints the report, exiting per the table in "How to run
+   it" (nonzero for anything but `Alive`).
 
 A real, captured run against the actual `bcinr-cmca` source is recorded in
 `EXAMPLE_RUN_OUTPUT.md` (not hand-written) — its captured result was
@@ -150,19 +151,21 @@ exists for either law today.
 The following mutation-testing approaches are NOT implemented by either
 provider, named here so their absence is not silently assumed closed:
 
-- **Patch-overlay mutants** — applying an arbitrary source-level patch/diff to
-  a target file before compiling, rather than requiring the mutant to already
-  exist as a hand-written `cfg(feature = "...")` block compiled into the
-  target crate. `CargoFeatureProvider` can only drive mutants the target crate
-  already declares and compiles in; it cannot construct a new corrupted
-  variant of arbitrary source on the fly.
 - **`cargo-mutants` integration** — no adapter to the `cargo-mutants` tool (or
-  any other automatic mutant-generation engine) exists. Neither provider
-  generates mutants; both only activate and classify mutants that already
-  exist (a fixture file, or a compiled-in cfg feature).
+  any other automatic mutant-generation engine) exists. No provider generates
+  mutants; all three only activate and classify mutants that are already
+  specified (a fixture file, a compiled-in cfg feature, or an explicit
+  search/replace patch in a claim TOML).
 - **MIR-level mutation** — no compiler-level (MIR/HIR/LLVM-IR) mutation
-  mechanism exists. Both providers operate at the source/feature-flag level;
-  neither instruments or rewrites the compiler's intermediate representation.
+  mechanism exists. All providers operate at the source/feature-flag/patch
+  level; none instruments or rewrites the compiler's intermediate
+  representation.
+
+`PatchOverlayProvider` IS implemented (it is no longer out of scope): it copies
+`repo_root` into an isolated temp directory, applies one literal
+`search_pattern` -> `replace_pattern` patch to `target_file` in the copy only, and
+runs `cargo test` there, classifying from the real pass/fail. It still requires a
+human-authored patch per mutant; it does not generate them.
 
 This mirrors the "product-vs-pilot" honesty already established for the
 scanner and the original fixture mechanism: naming what is not built is part
@@ -176,8 +179,21 @@ cargo run -p chicago-claims --bin chicago-claims-verify -- \
     crates/chicago-claims/claims/cmca-fault-union.toml
 ```
 
-Exit code is `0` for `Alive`/`PartialAlive`/`Unknown` standing, nonzero for
-`Blocked`.
+Exit table:
+
+| Exit | Meaning |
+|------|---------|
+| 0 | `Alive` (clean scan, at least one mutant, all cleanly killed, all `evidence_required` produced) |
+| 1 | `Blocked`, or usage / claim-load / scan error |
+| 2 | `Unknown(UnknownReason)`, e.g. `Unknown(NoMutantEvidence)` (clean scan but zero mutant results: a structural scan alone is never `Alive`) |
+| 3 | `PartialAlive` (a mutant not cleanly killed, or a required evidence artifact missing) |
+
+`evidence_required` is enforced: `scan_result.json` is produced by every run,
+`mutant_ledger.json` when at least one mutant ran, and any other name counts only if
+a file of that name exists next to the claim TOML or in its parent directory.
+
+A claim whose `[[mutants]]` entry populates none or more than one provider shape is
+rejected at load time (`ClaimError::InvalidMutantShape`).
 
 Run the test suite:
 

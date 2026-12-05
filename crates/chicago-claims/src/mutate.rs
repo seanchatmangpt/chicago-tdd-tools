@@ -102,8 +102,9 @@ fn evaluate_fixture(fixture_key: &str) -> Option<OracleOutcome> {
 }
 
 /// Witness that a [`MutationProvider`] either could or could not bring a named
-/// mutant into a runnable state (fixture key resolved and wired; external crate
-/// path/feature/test triple present and pointing at a real `Cargo.toml`). This is
+/// mutant into a runnable state.
+///
+/// Fixture key resolution and external crate path/feature/test verification are
 /// deliberately independent of the oracle's pass/fail outcome: activation answers
 /// "can this mutant be exercised at all", not "was it caught".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +117,7 @@ pub struct ActivationWitness {
 }
 
 /// The outcome of actually running a mutant's designated oracle, once activated.
+///
 /// Deliberately more than a bare `bool`, and deliberately more than the original
 /// three-way `{Killed, Survived, GateFailed}` split: a subprocess-backed,
 /// build-from-source provider ([`CargoFeatureProvider`], [`PatchOverlayProvider`])
@@ -167,7 +169,7 @@ pub struct OracleResult {
     /// tail of subprocess stdout/stderr (external-process provider), carried
     /// through for the report/ledger.
     pub detail: String,
-    /// A non-cryptographic digest (`std::hash::DefaultHasher`/SipHash, hex
+    /// A non-cryptographic digest (`std::hash::DefaultHasher`/`SipHash`, hex
     /// encoded) of the FULL captured stdout+stderr from a subprocess-backed
     /// provider's run, for receipt/ledger correlation ("did this run produce
     /// byte-identical output to a prior run"). `None` for [`FixtureProvider`]
@@ -238,7 +240,9 @@ pub trait MutationProvider {
 }
 
 /// Declarative execution requirements a [`MutationProvider`] needs from its
-/// runtime environment. Consulted by [`resolve_provider`] to refuse (via a typed
+/// runtime environment.
+///
+/// Consulted by [`resolve_provider`] to refuse (via a typed
 /// [`MutantResolutionError::CapabilityUnavailable`]) a provider whose declared
 /// capability cannot actually be met on this machine, rather than silently
 /// attempting the mutation and failing deep inside `run_oracle` with a generic,
@@ -262,7 +266,7 @@ pub struct MutationCapabilities {
     pub supported_languages: &'static [&'static str],
 }
 
-/// The single shared activate → run_oracle → classify pipeline used by both
+/// The single shared activate → `run_oracle` → classify pipeline used by both
 /// [`MutationProvider::classify`]'s default implementation and [`execute_mutant`],
 /// so a caller wanting the richer [`MutantExecutionReport`] (activation witness +
 /// oracle result, not just the terminal classification) never causes a second,
@@ -297,7 +301,9 @@ fn activate_run_classify<P: MutationProvider + ?Sized>(
 }
 
 /// Full evidence bundle from resolving, activating, and running one mutant's
-/// oracle — everything needed for a receipt-grade report line, not just the
+/// oracle.
+///
+/// Carries everything needed for a receipt-grade report line, not just the
 /// terminal [`MutantClassification`]. Produced by [`execute_mutant`] and by
 /// [`MutationProvider::classify`]'s shared internal pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,7 +321,7 @@ pub struct MutantExecutionReport {
 /// Fixture keys wired into [`evaluate_fixture`]. Kept as an explicit list (rather
 /// than only relying on `evaluate_fixture`'s `None` fallthrough) so
 /// [`FixtureProvider::activate`] can report a witness without evaluating the
-/// oracle, matching the trait's activate/run_oracle separation.
+/// oracle, matching the trait's `activate`/`run_oracle` separation.
 const KNOWN_FIXTURE_KEYS: [&str; 7] = [
     "baseline_correct",
     "first_wins",
@@ -327,12 +333,13 @@ const KNOWN_FIXTURE_KEYS: [&str; 7] = [
 ];
 
 /// Wraps the pre-existing, in-process `include!`-based fixture mechanism (see the
-/// module doc comment) behind [`MutationProvider`]. This is a pure refactor: the
-/// activate/run_oracle split below reproduces exactly the same two checks
-/// `activate_and_test_mutant` performed before this trait existed (file-stem
-/// resolution, then `evaluate_fixture` lookup), so `activate_and_test_mutant`
-/// (now a thin wrapper over `FixtureProvider.classify(..)`) is byte-identical in
-/// behavior to its pre-refactor self — see
+/// module doc comment) behind [`MutationProvider`].
+///
+/// This is a pure refactor: the `activate`/`run_oracle` split below reproduces
+/// exactly the same two checks `activate_and_test_mutant` performed before this
+/// trait existed (file-stem resolution, then `evaluate_fixture` lookup), so
+/// `activate_and_test_mutant` (now a thin wrapper over `FixtureProvider.classify(..)`)
+/// is byte-identical in behavior to its pre-refactor self — see
 /// `fixture_provider_refactor_matches_pre_refactor_behavior` below and the
 /// unchanged `all_six_named_corruptions_are_killed_by_the_intended_oracle` /
 /// `baseline_correct_is_not_flagged_as_a_mutant` /
@@ -378,8 +385,13 @@ impl MutationProvider for FixtureProvider {
 
     fn run_oracle(&self, spec: &MutantSpec) -> OracleResult {
         let fixture_key = Self::fixture_key(spec).unwrap_or_default();
-        match evaluate_fixture(&fixture_key) {
-            Some(outcome) => OracleResult {
+        evaluate_fixture(&fixture_key).map_or_else(
+            || OracleResult {
+                outcome: OracleOutcomeKind::GateFailed,
+                detail: format!("fixture `{fixture_key}` not found by evaluate_fixture"),
+                output_digest: None,
+            },
+            |outcome| OracleResult {
                 // No corruption detected (intended_holds == true) means either this
                 // is the control (baseline_correct) or the mutant is invisible to
                 // this oracle: either way nothing was killed. intended_holds ==
@@ -397,21 +409,17 @@ impl MutationProvider for FixtureProvider {
                 // In-process evaluation: no subprocess output exists to hash.
                 output_digest: None,
             },
-            None => OracleResult {
-                outcome: OracleOutcomeKind::GateFailed,
-                detail: format!("fixture `{fixture_key}` not found by evaluate_fixture"),
-                output_digest: None,
-            },
-        }
+        )
     }
 }
 
 /// Runs a REAL `cargo test -p <crate> --features <feature> [--test <test_binary>]
-/// <test_name> -- --exact` subprocess against an external crate on disk (e.g.
-/// `bcinr-cmca`'s `mutant_1..mutant_11` cfg-feature mutants, see that crate's
-/// `MUTANT_KILL_MATRIX.md`) and classifies the mutant from the REAL, parsed
-/// pass/fail of that one named test — not a simulation or a read of a prior
-/// report.
+/// <test_name> -- --exact` subprocess against an external crate on disk.
+///
+/// Targets crates such as `bcinr-cmca`'s `mutant_1..mutant_11` cfg-feature mutants
+/// (see that crate's `MUTANT_KILL_MATRIX.md`) and classifies the mutant from the
+/// REAL, parsed pass/fail of that one named test — not a simulation or a read of
+/// a prior report.
 ///
 /// Concretely runs `cargo test --features <feature> [--test <test_binary>]
 /// <test_name> -- --exact` with its working directory set to `spec.crate_path`,
@@ -612,8 +620,7 @@ fn make_isolated_dir(prefix: &str) -> std::io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_nanos());
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{seq}", std::process::id()));
     fs::create_dir_all(&dir)?;
@@ -712,22 +719,19 @@ fn run_with_timeout(
     let start = Instant::now();
     let mut timed_out = false;
     loop {
-        match child.try_wait()? {
-            Some(_) => break,
-            None => {
-                if start.elapsed() >= timeout {
-                    timed_out = true;
-                    #[cfg(unix)]
-                    {
-                        let _ =
-                            Command::new("kill").arg("-KILL").arg(format!("-{child_pid}")).status();
-                    }
-                    let _ = child.kill();
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+        if child.try_wait()?.is_some() {
+            break;
         }
+        if start.elapsed() >= timeout {
+            timed_out = true;
+            #[cfg(unix)]
+            {
+                let _ = Command::new("kill").arg("-KILL").arg(format!("-{child_pid}")).status();
+            }
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
     let status = child.wait()?;
     let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
@@ -736,12 +740,14 @@ fn run_with_timeout(
     Ok((std::process::Output { status, stdout, stderr }, timed_out))
 }
 
-/// Drives the GENERAL mutation-execution mechanism: given a claim specifying a
-/// target file, a search pattern (the exact production line to corrupt), and a
-/// replacement pattern, this provider copies `repo_root` into an isolated temp
-/// directory, applies the patch as a real file edit in that isolated copy ONLY
-/// (the real `repo_root` working tree is never opened for writing), builds and
-/// runs the specified oracle test against the isolated copy via a real `cargo
+/// Drives the GENERAL mutation-execution mechanism by patching an isolated copy of
+/// the target repository and running the configured oracle test.
+///
+/// Given a claim specifying a target file, a search pattern (the exact production line
+/// to corrupt), and a replacement pattern, this provider copies `repo_root` into an
+/// isolated temp directory, applies the patch as a real file edit in that isolated
+/// copy ONLY (the real `repo_root` working tree is never opened for writing), builds
+/// and runs the specified oracle test against the isolated copy via a real `cargo
 /// test` subprocess, parses pass/fail, and always cleans up the isolated copy
 /// (via [`IsolatedDirGuard`]) before returning.
 ///
@@ -819,104 +825,41 @@ impl PatchOverlayProvider {
             ),
         })
     }
-}
 
-impl MutationProvider for PatchOverlayProvider {
-    fn capabilities(&self) -> MutationCapabilities {
-        MutationCapabilities {
-            requires_isolated_worktree: true,
-            requires_network: false,
-            supported_languages: &["rust"],
-        }
-    }
-
-    fn activate(&self, spec: &MutantSpec) -> ActivationWitness {
-        let Some(f) = Self::fields(spec) else {
-            return ActivationWitness {
-                activated: false,
-                detail: "MutantSpec is missing one of repo_root/target_file/search_pattern/\
-                         replace_pattern required by PatchOverlayProvider"
-                    .to_string(),
-            };
-        };
-        if !Path::new(f.repo_root).is_dir() {
-            return ActivationWitness {
-                activated: false,
-                detail: format!("repo_root `{}` is not a directory on this machine", f.repo_root),
-            };
-        }
-        let target_path = Path::new(f.repo_root).join(f.target_file);
-        if !target_path.is_file() {
-            return ActivationWitness {
-                activated: false,
-                detail: format!(
-                    "target_file `{}` not found under repo_root `{}`",
-                    f.target_file, f.repo_root
-                ),
-            };
-        }
-        ActivationWitness {
-            activated: true,
-            detail: format!(
-                "repo_root `{}` and target_file `{}` present; exact-occurrence check of \
-                 search_pattern against the isolated copy is deferred to run_oracle (it \
-                 requires the copy to exist first)",
-                f.repo_root, f.target_file
-            ),
-        }
-    }
-
-    fn run_oracle(&self, spec: &MutantSpec) -> OracleResult {
-        let Some(f) = Self::fields(spec) else {
-            return OracleResult {
+    fn prepare_isolated_patch(
+        f: &PatchOverlayFields<'_>,
+    ) -> Result<IsolatedDirGuard, OracleResult> {
+        let isolated_root =
+            make_isolated_dir("chicago-claims-patch-overlay").map_err(|e| OracleResult {
                 outcome: OracleOutcomeKind::GateFailed,
-                detail: "missing patch-overlay fields at run_oracle time".to_string(),
+                detail: format!("failed to create isolated working directory: {e}"),
                 output_digest: None,
-            };
-        };
-
-        let isolated_root = match make_isolated_dir("chicago-claims-patch-overlay") {
-            Ok(p) => IsolatedDirGuard(p),
-            Err(e) => {
-                return OracleResult {
-                    outcome: OracleOutcomeKind::GateFailed,
-                    detail: format!("failed to create isolated working directory: {e}"),
-                    output_digest: None,
-                };
-            }
-        };
+            })?;
+        let isolated_root = IsolatedDirGuard(isolated_root);
 
         if let Err(e) =
             copy_dir_recursive(Path::new(f.repo_root), isolated_root.path(), &[".git", "target"])
         {
-            return OracleResult {
+            return Err(OracleResult {
                 outcome: OracleOutcomeKind::GateFailed,
                 detail: format!(
                     "failed to copy repo_root `{}` into the isolated directory: {e}",
                     f.repo_root
                 ),
                 output_digest: None,
-            };
+            });
         }
 
         let isolated_target = isolated_root.path().join(f.target_file);
-        let original = match fs::read_to_string(&isolated_target) {
-            Ok(s) => s,
-            Err(e) => {
-                return OracleResult {
-                    outcome: OracleOutcomeKind::GateFailed,
-                    detail: format!(
-                        "failed to read isolated copy of target_file `{}`: {e}",
-                        f.target_file
-                    ),
-                    output_digest: None,
-                };
-            }
-        };
+        let original = fs::read_to_string(&isolated_target).map_err(|e| OracleResult {
+            outcome: OracleOutcomeKind::GateFailed,
+            detail: format!("failed to read isolated copy of target_file `{}`: {e}", f.target_file),
+            output_digest: None,
+        })?;
 
         let occurrences = original.matches(f.search_pattern).count();
         if occurrences != 1 {
-            return OracleResult {
+            return Err(OracleResult {
                 outcome: OracleOutcomeKind::MutationActivationFailure,
                 detail: format!(
                     "search_pattern matched {occurrences} time(s) in `{}` (expected exactly \
@@ -924,47 +867,23 @@ impl MutationProvider for PatchOverlayProvider {
                     f.target_file
                 ),
                 output_digest: None,
-            };
+            });
         }
         let patched = original.replacen(f.search_pattern, f.replace_pattern, 1);
-        if let Err(e) = fs::write(&isolated_target, patched) {
-            return OracleResult {
-                outcome: OracleOutcomeKind::GateFailed,
-                detail: format!("failed to write patched target_file into isolated copy: {e}"),
-                output_digest: None,
-            };
-        }
+        fs::write(&isolated_target, patched).map_err(|e| OracleResult {
+            outcome: OracleOutcomeKind::GateFailed,
+            detail: format!("failed to write patched target_file into isolated copy: {e}"),
+            output_digest: None,
+        })?;
 
-        let mut cmd = Command::new("cargo");
-        cmd.current_dir(isolated_root.path().join(f.crate_dir));
-        // Isolation: pin the build directory inside the isolated copy. An
-        // inherited CARGO_TARGET_DIR (shared build caches, CI runners) would
-        // otherwise make concurrent mutants share one target dir and race on
-        // the same crate artifacts, so one mutant's oracle could run another
-        // mutant's (or the pristine) binary and report the wrong outcome.
-        cmd.env("CARGO_TARGET_DIR", isolated_root.path().join("target"));
-        cmd.arg("test");
-        if let Some(bin) = f.test_binary {
-            cmd.arg("--test").arg(bin);
-        }
-        if let Some(name) = f.test_name {
-            cmd.arg(name);
-        }
-        cmd.arg("--").arg("--exact");
+        Ok(isolated_root)
+    }
 
-        let run_result = run_with_timeout(cmd, f.timeout);
-
-        let (output, timed_out) = match run_result {
-            Ok(v) => v,
-            Err(e) => {
-                return OracleResult {
-                    outcome: OracleOutcomeKind::GateFailed,
-                    detail: format!("failed to spawn isolated `cargo test` subprocess: {e}"),
-                    output_digest: None,
-                };
-            }
-        };
-
+    fn classify_test_output(
+        output: &std::process::Output,
+        timed_out: bool,
+        timeout: Duration,
+    ) -> OracleResult {
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let output_digest = Some(digest_output(&stdout, &stderr));
@@ -974,9 +893,8 @@ impl MutationProvider for PatchOverlayProvider {
             return OracleResult {
                 outcome: OracleOutcomeKind::Timeout,
                 detail: format!(
-                    "isolated `cargo test` exceeded {:?} and was killed before finishing; \
-                     output tail: {combined_tail}",
-                    f.timeout
+                    "isolated `cargo test` exceeded {timeout:?} and was killed before \
+                     finishing; output tail: {combined_tail}"
                 ),
                 output_digest,
             };
@@ -1033,9 +951,98 @@ impl MutationProvider for PatchOverlayProvider {
     }
 }
 
-/// Typed refusal for provider resolution: [`resolve_provider`] returns this
-/// instead of ever panicking or silently guessing when a [`MutantSpec`] cannot
-/// be unambiguously and safely dispatched to one [`MutationProvider`].
+impl MutationProvider for PatchOverlayProvider {
+    fn capabilities(&self) -> MutationCapabilities {
+        MutationCapabilities {
+            requires_isolated_worktree: true,
+            requires_network: false,
+            supported_languages: &["rust"],
+        }
+    }
+
+    fn activate(&self, spec: &MutantSpec) -> ActivationWitness {
+        let Some(f) = Self::fields(spec) else {
+            return ActivationWitness {
+                activated: false,
+                detail: "MutantSpec is missing one of repo_root/target_file/search_pattern/\
+                         replace_pattern required by PatchOverlayProvider"
+                    .to_string(),
+            };
+        };
+        if !Path::new(f.repo_root).is_dir() {
+            return ActivationWitness {
+                activated: false,
+                detail: format!("repo_root `{}` is not a directory on this machine", f.repo_root),
+            };
+        }
+        let target_path = Path::new(f.repo_root).join(f.target_file);
+        if !target_path.is_file() {
+            return ActivationWitness {
+                activated: false,
+                detail: format!(
+                    "target_file `{}` not found under repo_root `{}`",
+                    f.target_file, f.repo_root
+                ),
+            };
+        }
+        ActivationWitness {
+            activated: true,
+            detail: format!(
+                "repo_root `{}` and target_file `{}` present; exact-occurrence check of \
+                 search_pattern against the isolated copy is deferred to run_oracle (it \
+                 requires the copy to exist first)",
+                f.repo_root, f.target_file
+            ),
+        }
+    }
+
+    fn run_oracle(&self, spec: &MutantSpec) -> OracleResult {
+        let Some(f) = Self::fields(spec) else {
+            return OracleResult {
+                outcome: OracleOutcomeKind::GateFailed,
+                detail: "missing patch-overlay fields at run_oracle time".to_string(),
+                output_digest: None,
+            };
+        };
+
+        let isolated_root = match Self::prepare_isolated_patch(&f) {
+            Ok(root) => root,
+            Err(early_result) => return early_result,
+        };
+
+        let mut cmd = Command::new("cargo");
+        cmd.current_dir(isolated_root.path().join(f.crate_dir));
+        // Isolation: pin the build directory inside the isolated copy. An
+        // inherited CARGO_TARGET_DIR (shared build caches, CI runners) would
+        // otherwise make concurrent mutants share one target dir and race on
+        // the same crate artifacts, so one mutant's oracle could run another
+        // mutant's (or the pristine) binary and report the wrong outcome.
+        cmd.env("CARGO_TARGET_DIR", isolated_root.path().join("target"));
+        cmd.arg("test");
+        if let Some(bin) = f.test_binary {
+            cmd.arg("--test").arg(bin);
+        }
+        if let Some(name) = f.test_name {
+            cmd.arg(name);
+        }
+        cmd.arg("--").arg("--exact");
+
+        match run_with_timeout(cmd, f.timeout) {
+            Ok((output, timed_out)) => Self::classify_test_output(&output, timed_out, f.timeout),
+            Err(e) => OracleResult {
+                outcome: OracleOutcomeKind::GateFailed,
+                detail: format!("failed to spawn isolated `cargo test` subprocess: {e}"),
+                output_digest: None,
+            },
+        }
+    }
+}
+
+/// Typed refusal for provider resolution.
+///
+/// [`resolve_provider`] returns this instead of ever panicking or silently guessing
+/// when a [`MutantSpec`] cannot be unambiguously and safely dispatched to one
+/// [`MutationProvider`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MutantResolutionError {
     /// The spec populates none of the known provider shapes (`fixture_path`;
@@ -1130,14 +1137,18 @@ fn probe_capabilities(caps: MutationCapabilities) -> Result<(), MutantResolution
     Ok(())
 }
 
-/// Resolve `spec` to the [`MutationProvider`] its populated fields
-/// unambiguously indicate, generically — this is the ONE place shape
-/// detection happens; no claim-specific or fixture-name-specific branching
-/// exists anywhere else in this crate. Refuses (typed [`MutantResolutionError`],
-/// never a panic, never a silent fallback) a spec that matches zero or more
-/// than one shape, a matched patch-overlay spec whose configuration is unsafe
-/// or meaningless, or a resolved provider whose declared capability cannot be
-/// confirmed available in the current environment.
+/// Resolve `spec` to the [`MutationProvider`] its populated fields unambiguously
+/// indicate.
+///
+/// This is the ONE place shape detection happens; no claim-specific or
+/// fixture-name-specific branching exists anywhere else in this crate.
+///
+/// # Errors
+///
+/// Returns [`MutantResolutionError`] (never a panic, never a silent fallback) when
+/// `spec` matches zero or more than one shape, has an unsafe or meaningless
+/// patch-overlay configuration, or resolves to a provider whose declared capability
+/// cannot be confirmed available in the current environment.
 pub fn resolve_provider(
     spec: &MutantSpec,
 ) -> Result<Box<dyn MutationProvider>, MutantResolutionError> {
@@ -1183,11 +1194,17 @@ pub fn resolve_provider(
 }
 
 /// Resolve, activate, and run `spec`'s configured mutant, returning the full
-/// [`MutantExecutionReport`] (classification + activation witness + oracle
-/// result with output digest) rather than collapsing everything down to a bare
-/// [`MutantClassification`] the way [`classify_mutant`] does. This is the
-/// entry point a receipt-producing caller (a CLI, a report renderer) should
-/// use when it wants the underlying evidence, not just the verdict.
+/// [`MutantExecutionReport`].
+///
+/// Preserves the classification, activation witness, and oracle result with output
+/// digest rather than collapsing everything down to a bare [`MutantClassification`]
+/// the way [`classify_mutant`] does. This is the entry point a receipt-producing
+/// caller (a CLI, a report renderer) should use when it wants the underlying
+/// evidence, not just the verdict.
+///
+/// # Errors
+///
+/// Propagates any [`MutantResolutionError`] returned by [`resolve_provider`].
 pub fn execute_mutant(spec: &MutantSpec) -> Result<MutantExecutionReport, MutantResolutionError> {
     let provider = resolve_provider(spec)?;
     Ok(activate_run_classify(provider.as_ref(), spec))
@@ -1237,26 +1254,27 @@ fn tail(s: &str, n: usize) -> String {
 }
 
 /// Dispatch `mutant` to the provider [`resolve_provider`] resolves it to, and
-/// classify it, collapsing any typed [`MutantResolutionError`] (no shape
-/// matched, an ambiguous match, an unsupported configuration, or an
-/// unavailable capability) to [`MutantClassification::InfrastructureBlocked`]
-/// for callers that only want a bare classification. Preserved as the
-/// pre-existing, back-compatible entry point; callers that want the refusal
-/// reason itself (or the richer per-mutant evidence) should call
-/// [`resolve_provider`] or [`execute_mutant`] directly instead.
+/// classify it.
+///
+/// Collapses any typed [`MutantResolutionError`] (no shape matched, an ambiguous
+/// match, an unsupported configuration, or an unavailable capability) to
+/// [`MutantClassification::InfrastructureBlocked`] for callers that only want a
+/// bare classification. Preserved as the pre-existing, back-compatible entry
+/// point; callers that want the refusal reason itself (or the richer per-mutant
+/// evidence) should call [`resolve_provider`] or [`execute_mutant`] directly
+/// instead.
 #[must_use]
 pub fn classify_mutant(mutant: &MutantSpec) -> MutantClassification {
-    match resolve_provider(mutant) {
-        Ok(provider) => provider.classify(mutant),
-        Err(_) => MutantClassification::InfrastructureBlocked,
-    }
+    resolve_provider(mutant)
+        .map_or(MutantClassification::InfrastructureBlocked, |provider| provider.classify(mutant))
 }
 
 /// Activate the mutant named by `mutant.fixture_path`, run its oracle predicates
-/// in-process against the real (unmodified) fixture code, and classify the
-/// outcome. Preserved as a named, directly-callable compatibility entry point —
-/// now a thin wrapper over `FixtureProvider.classify(..)` (see that impl for the
-/// activate/run_oracle logic, which reproduces this function's pre-refactor
+/// in-process against the real (unmodified) fixture code, and classify the outcome.
+///
+/// Preserved as a named, directly-callable compatibility entry point — now a thin
+/// wrapper over `FixtureProvider.classify(..)` (see that impl for the
+/// `activate`/`run_oracle` logic, which reproduces this function's pre-refactor
 /// behavior exactly).
 #[must_use]
 pub fn activate_and_test_mutant(mutant: &MutantSpec) -> MutantClassification {
@@ -1375,7 +1393,7 @@ mod tests {
         assert_eq!(activate_and_test_mutant(&m), MutantClassification::KilledByIntendedOracle);
     }
 
-    /// Direct proof for the FixtureProvider refactor's own requirement: every one
+    /// Direct proof for the `FixtureProvider` refactor's own requirement: every one
     /// of the 7 pilot fixture keys (control + 6 named corruptions) classifies
     /// identically whether reached through the pre-existing
     /// `activate_and_test_mutant` name or the new `FixtureProvider.classify(..)`

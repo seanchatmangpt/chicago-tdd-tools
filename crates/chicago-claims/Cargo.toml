@@ -1,9 +1,6 @@
 [package]
 name = "chicago-claims"
-# NOTE (version): 26.7.1 is the last published-adjacent pin; the root workspace
-# moved to 26.10.x while these internal crates stayed (disclosed drift,
-# wave-26 audit — roll forward at the next internal release).
-version = "26.7.1"
+version = "26.11.30"
 publish = false
 edition = "2021"
 authors = ["KNHK Team"]
@@ -35,3 +32,16 @@ tempfile = "3.0"
 # fixture-self-test -- fixture_` to execute the fixtures' own tests directly and see
 # each corrupted variant's oracle fail on its own, independent of `mutate.rs`.
 fixture-self-test = []
+
+# Mirrors root Cargo.toml [lints] but at `warn` (not `deny`): sources contain
+# unwrap/expect/panic sites (58 grep hits) not audited against nursery/cargo at scale.
+# Promote to deny after a clean `just lint` run.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }

@@ -4,6 +4,8 @@
 //! standing, scan evidence (explicitly labeled syntax-only), mutant evidence,
 //! computed deltas, and a closing disclosure of what this report does NOT prove.
 
+use std::fmt::Write as _;
+
 use crate::claim::Claim;
 use crate::reconcile::{Delta, Reconciliation, Standing};
 
@@ -12,24 +14,26 @@ use crate::reconcile::{Delta, Reconciliation, Standing};
 pub fn render_report(claim: &Claim, r: &Reconciliation) -> String {
     let mut out = String::new();
 
-    out.push_str(&format!("Claim: {}\n", claim.id));
-    out.push_str(&format!("Standing: {}\n", format_standing(&r.standing)));
+    let _ = writeln!(out, "Claim: {}", claim.id);
+    let _ = writeln!(out, "Standing: {}", format_standing(&r.standing));
     out.push('\n');
 
     out.push_str("Scan evidence: (syntax evidence only)\n");
-    out.push_str(&format!(
-        "  - type `{}` found: {}\n",
+    let _ = writeln!(
+        out,
+        "  - type `{}` found: {}",
         claim.required.type_name, r.scan_result.type_found
-    ));
-    out.push_str(&format!(
-        "  - field `{}` observed private: {:?}\n",
+    );
+    let _ = writeln!(
+        out,
+        "  - field `{}` observed private: {:?}",
         claim.required.field_name, r.scan_result.field_is_private
-    ));
+    );
     for (name, found) in &r.scan_result.methods_found {
-        out.push_str(&format!("  - method `{name}` found: {found}\n"));
+        let _ = writeln!(out, "  - method `{name}` found: {found}");
     }
     for (name, absent) in &r.scan_result.forbidden_constructions_absent {
-        out.push_str(&format!("  - forbidden construction `{name}` absent: {absent}\n"));
+        let _ = writeln!(out, "  - forbidden construction `{name}` absent: {absent}");
     }
     out.push('\n');
 
@@ -38,20 +42,22 @@ pub fn render_report(claim: &Claim, r: &Reconciliation) -> String {
         out.push_str("  (no mutant results recorded)\n");
     } else {
         for (id, classification) in &r.mutant_results {
-            out.push_str(&format!("  - {id}: {classification:?}\n"));
+            let _ = writeln!(out, "  - {id}: {classification:?}");
         }
     }
     out.push('\n');
 
     out.push_str("Delta:\n");
-    out.push_str(&format!(
-        "  - intent -> implementation: {}\n",
+    let _ = writeln!(
+        out,
+        "  - intent -> implementation: {}",
         format_delta(&r.intent_to_implementation_delta)
-    ));
-    out.push_str(&format!(
-        "  - implementation -> evidence: {}\n",
+    );
+    let _ = writeln!(
+        out,
+        "  - implementation -> evidence: {}",
         format_delta(&r.implementation_to_evidence_delta)
-    ));
+    );
     out.push('\n');
 
     out.push_str(
@@ -71,7 +77,7 @@ fn format_standing(standing: &Standing) -> String {
         Standing::Alive => "Alive".to_string(),
         Standing::PartialAlive(msg) => format!("PartialAlive ({msg})"),
         Standing::Blocked(msg) => format!("Blocked ({msg})"),
-        Standing::Unknown => "Unknown".to_string(),
+        Standing::Unknown(reason) => format!("Unknown ({reason:?})"),
     }
 }
 

@@ -15,9 +15,13 @@ pub const FAULT_A: u32 = 0b0001;
 pub const FAULT_B: u32 = 0b0010;
 /// The zero element of the join-semilattice: the empty fault set.
 pub const EMPTY: u32 = 0;
+/// Compile-time law: the zero element is literally `0`. This also keeps `EMPTY`
+/// referenced in every compile mode, including `include!` into `src/mutate.rs`
+/// without the `fixture-self-test` feature (no dead-code warning).
+const _: () = assert!(EMPTY == 0);
 
 /// The correct union law: `faults_out = faults_left | faults_right`.
-pub fn union(a: u32, b: u32) -> u32 {
+pub const fn union(a: u32, b: u32) -> u32 {
     a | b
 }
 

@@ -21,6 +21,9 @@ pub use mutate::{
     MutationCapabilities, MutationProvider, OracleOutcomeKind, OracleResult, PatchOverlayProvider,
     DEFAULT_PATCH_OVERLAY_TIMEOUT_SECS,
 };
-pub use reconcile::{reconcile, Delta, MutantClassification, Reconciliation, Standing};
+pub use reconcile::{
+    reconcile, reconcile_with_evidence, Delta, MutantClassification, Reconciliation, Standing,
+    UnknownReason,
+};
 pub use report::render_report;
 pub use scan::{scan_required_structure, ScanError, ScanResult};

@@ -8,7 +8,7 @@ pub const FAULT_B: u32 = 0b0010;
 pub const EMPTY: u32 = 0;
 
 /// Corrupted union: always returns the empty set, regardless of inputs.
-pub fn union(_a: u32, _b: u32) -> u32 {
+pub const fn union(_a: u32, _b: u32) -> u32 {
     EMPTY
 }
 

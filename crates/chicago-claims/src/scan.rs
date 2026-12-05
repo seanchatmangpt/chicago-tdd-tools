@@ -73,10 +73,22 @@ impl<'a> ForbiddenConstructionVisitor<'a> {
     }
 }
 
-impl<'ast, 'a> Visit<'ast> for ForbiddenConstructionVisitor<'a> {
+impl<'ast> Visit<'ast> for ForbiddenConstructionVisitor<'_> {
+    /// `#[cfg(test)]` items are not production code: skipping them keeps this visitor
+    /// consistent with `collect_items`, so a test that builds a forbidden value does
+    /// not falsely violate a "production never constructs X" claim.
+    fn visit_item(&mut self, node: &'ast Item) {
+        if item_is_cfg_test(node) {
+            return;
+        }
+        visit::visit_item(self, node);
+    }
+
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         if let Expr::Path(p) = &*node.func {
-            if let Some(seg) = p.path.segments.last() {
+            // Every segment counts: `Receipt::new(..)` constructs `Receipt` through an
+            // associated function, so the type segment must match, not just the last one.
+            for seg in &p.path.segments {
                 self.record_if_target(&seg.ident.to_string());
             }
         }
@@ -136,29 +148,7 @@ pub fn scan_required_structure(
     let mut field_is_private: Option<bool> = None;
     let mut methods_seen: Vec<String> = Vec::new();
 
-    for item in &ast.items {
-        match item {
-            Item::Struct(item_struct) if item_struct.ident == req.type_name => {
-                type_found = true;
-                field_is_private = observe_field_privacy(&item_struct.fields, req);
-            }
-            Item::Enum(item_enum) if item_enum.ident == req.type_name => {
-                type_found = true;
-                // Enums have no single struct-level field to check; leave
-                // field_is_private as None (not applicable) rather than guessing.
-            }
-            Item::Impl(item_impl) => {
-                if impl_targets_type(item_impl, &req.type_name) {
-                    for impl_item in &item_impl.items {
-                        if let ImplItem::Fn(method) = impl_item {
-                            methods_seen.push(method.sig.ident.to_string());
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    collect_items(&ast.items, req, &mut type_found, &mut field_is_private, &mut methods_seen);
 
     let methods_found = req
         .required_methods
@@ -175,6 +165,78 @@ pub fn scan_required_structure(
         .collect();
 
     Ok(ScanResult { type_found, field_is_private, methods_found, forbidden_constructions_absent })
+}
+
+/// Walk `items`, descending into inline `mod name { .. }` blocks, collecting type
+/// presence, field privacy, and method names for the claimed type.
+fn collect_items(
+    items: &[Item],
+    req: &RequiredStructure,
+    type_found: &mut bool,
+    field_is_private: &mut Option<bool>,
+    methods_seen: &mut Vec<String>,
+) {
+    for item in items {
+        if item_is_cfg_test(item) {
+            continue;
+        }
+        match item {
+            Item::Struct(item_struct) if item_struct.ident == req.type_name => {
+                *type_found = true;
+                *field_is_private = observe_field_privacy(&item_struct.fields, req);
+            }
+            Item::Enum(item_enum) if item_enum.ident == req.type_name => {
+                *type_found = true;
+                // Enums have no single struct-level field to check; leave
+                // field_is_private as None (not applicable) rather than guessing.
+            }
+            Item::Impl(item_impl) if impl_targets_type(item_impl, &req.type_name) => {
+                for impl_item in &item_impl.items {
+                    if let ImplItem::Fn(method) = impl_item {
+                        methods_seen.push(method.sig.ident.to_string());
+                    }
+                }
+            }
+            Item::Mod(item_mod) => {
+                if let Some((_, inner)) = &item_mod.content {
+                    collect_items(inner, req, type_found, field_is_private, methods_seen);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Attributes of an item, for the variants the scanner cares about.
+fn item_attrs(item: &Item) -> &[syn::Attribute] {
+    match item {
+        Item::Struct(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+/// Whether `item` carries `#[cfg(test)]` or a `cfg(all(test, ..))` gate.
+fn item_is_cfg_test(item: &Item) -> bool {
+    item_attrs(item).iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr.parse_args::<syn::Meta>().is_ok_and(|meta| meta_requires_test(&meta))
+    })
+}
+
+/// Whether a cfg predicate is `test` or an `all(..)` containing such a predicate.
+fn meta_requires_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|inner| inner.iter().any(meta_requires_test)),
+        _ => false,
+    }
 }
 
 /// Observe the privacy of the claimed field within `fields`.
@@ -245,7 +307,7 @@ mod tests {
 
     #[test]
     fn finds_private_tuple_field_and_method_in_fixture_source() {
-        let source = r#"
+        let source = r"
             pub struct NumericFaultSet(u32);
 
             impl NumericFaultSet {
@@ -253,7 +315,7 @@ mod tests {
                     Self(self.0 | other.0)
                 }
             }
-        "#;
+        ";
         let file = write_temp_rs(source);
 
         let result = scan_required_structure(file.path(), &numeric_fault_set_requirement())
@@ -262,6 +324,56 @@ mod tests {
         assert!(result.type_found);
         assert_eq!(result.field_is_private, Some(true));
         assert_eq!(result.methods_found, vec![("union".to_string(), true)]);
+    }
+
+    #[test]
+    fn finds_type_and_methods_inside_inline_mod() {
+        let source = r"
+            mod outer {
+                pub mod inner {
+                    pub struct NumericFaultSet(u32);
+                    impl NumericFaultSet {
+                        pub fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
+                    }
+                }
+            }
+        ";
+        let file = write_temp_rs(source);
+
+        let result = scan_required_structure(file.path(), &numeric_fault_set_requirement())
+            .expect("scan should succeed");
+
+        assert!(result.type_found);
+        assert_eq!(result.field_is_private, Some(true));
+        assert_eq!(result.methods_found, vec![("union".to_string(), true)]);
+    }
+
+    #[test]
+    fn type_only_inside_cfg_test_mod_is_not_found() {
+        let source = r#"
+            pub struct SomethingElse(u32);
+
+            #[cfg(test)]
+            mod tests {
+                pub struct NumericFaultSet(u32);
+                impl NumericFaultSet {
+                    pub fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
+                }
+            }
+
+            #[cfg(all(test, feature = "x"))]
+            mod more_tests {
+                pub struct NumericFaultSet(u32);
+            }
+        "#;
+        let file = write_temp_rs(source);
+
+        let result = scan_required_structure(file.path(), &numeric_fault_set_requirement())
+            .expect("scan should succeed");
+
+        assert!(!result.type_found);
+        assert_eq!(result.field_is_private, None);
+        assert_eq!(result.methods_found, vec![("union".to_string(), false)]);
     }
 
     #[test]
@@ -300,6 +412,78 @@ mod tests {
             Err(ScanError::Io { .. }) => {}
             other => panic!("expected ScanError::Io, got {other:?}"),
         }
+    }
+
+    fn forbidden_requirement() -> RequiredStructure {
+        RequiredStructure {
+            type_name: "Holder".to_string(),
+            field_name: "inner".to_string(),
+            field_must_be_private: true,
+            required_methods: vec![],
+            forbidden_constructions: vec!["Receipt".to_string()],
+        }
+    }
+
+    #[test]
+    fn forbidden_construction_absent_when_only_received_not_minted() {
+        let source = r"
+            pub struct Holder { inner: u32 }
+            pub struct Receipt(u32);
+            pub fn consume(r: Receipt) -> Receipt { r }
+        ";
+        let file = write_temp_rs(source);
+
+        let result = scan_required_structure(file.path(), &forbidden_requirement())
+            .expect("scan should succeed");
+
+        assert_eq!(result.forbidden_constructions_absent, vec![("Receipt".to_string(), true)]);
+        assert_eq!(result.field_is_private, Some(true));
+    }
+
+    #[test]
+    fn forbidden_construction_detected_for_call_and_struct_literal() {
+        for body in ["Receipt::new(1)", "Receipt { v: 1 }"] {
+            let source =
+                format!("pub struct Holder {{ inner: u32 }}\npub fn mint() {{ let _ = {body}; }}");
+            let file = write_temp_rs(&source);
+
+            let result = scan_required_structure(file.path(), &forbidden_requirement())
+                .expect("scan should succeed");
+
+            assert_eq!(
+                result.forbidden_constructions_absent,
+                vec![("Receipt".to_string(), false)],
+                "construction `{body}` must be observed"
+            );
+        }
+    }
+
+    #[test]
+    fn forbidden_construction_inside_cfg_test_is_ignored() {
+        let source = r"
+            pub struct Holder { inner: u32 }
+            #[cfg(test)]
+            mod tests {
+                fn helper() { let _ = Receipt::new(1); }
+            }
+        ";
+        let file = write_temp_rs(source);
+
+        let result = scan_required_structure(file.path(), &forbidden_requirement())
+            .expect("scan should succeed");
+
+        assert_eq!(result.forbidden_constructions_absent, vec![("Receipt".to_string(), true)]);
+    }
+
+    #[test]
+    fn public_named_field_is_observed_as_not_private() {
+        let source = "pub struct Holder { pub inner: u32 }";
+        let file = write_temp_rs(source);
+
+        let result = scan_required_structure(file.path(), &forbidden_requirement())
+            .expect("scan should succeed");
+
+        assert_eq!(result.field_is_private, Some(false));
     }
 
     /// Grounding evidence test: run the scanner against the REAL bcinr-cmca

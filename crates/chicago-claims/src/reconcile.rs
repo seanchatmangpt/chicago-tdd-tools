@@ -1,23 +1,24 @@
 //! Claim reconciliation: combine scan observations and mutant-kill outcomes into a
-//! typed standing (per the project's ALIVE/PARTIAL/BLOCKED/MOCKED/REFUSED/UNSUPPORTED/
-//! UNVERIFIED vocabulary, narrowed here to Alive/PartialAlive/Blocked/Unknown for this
-//! MLP slice).
+//! typed standing.
 //!
-//! NOTE: `MutantClassification` is defined here as a minimal compatible stub because
-//! `mutate.rs` was still a placeholder stub (no enum) at the time this module was
-//! written, per a sibling task working on `mutate.rs` in parallel. If `mutate.rs` has
-//! since grown its own `MutantClassification`, the two definitions need to be
-//! de-duplicated (re-export one from the other, or move the enum to a shared location)
-//! before this crate compiles cleanly with both modules using it.
+//! Uses the project's ALIVE/PARTIAL/BLOCKED/MOCKED/REFUSED/UNSUPPORTED/
+//! UNVERIFIED vocabulary, narrowed here to Alive/PartialAlive/Blocked/Unknown for this
+//! MLP slice.
+//!
+//! `MutantClassification` is defined here and is the single canonical definition;
+//! `mutate.rs` imports it (`use crate::reconcile::MutantClassification`) and the crate
+//! root re-exports it.
+//!
+//! A structural scan alone never yields `Alive`: with zero mutant results the standing
+//! is `Unknown(UnknownReason::NoMutantEvidence)`. Every artifact named in
+//! `claim.evidence_required` must also be present in the produced-evidence set, or the
+//! standing is at most `PartialAlive`.
 
 use crate::claim::Claim;
 use crate::scan::ScanResult;
 
 /// Outcome of activating a single named mutant against claim-scoped code and running
 /// its intended oracle test (and, where applicable, other tests in the suite).
-///
-/// STUB/compat: minimal enum mirroring what `mutate.rs` is expected to produce. See
-/// the module-level doc comment for de-duplication notes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutantClassification {
     /// The mutant was killed by the test named as `intended_oracle_test` in the claim.
@@ -69,8 +70,9 @@ impl MutantClassification {
 }
 
 /// A gap between what a claim asserts (intent), what the source structurally
-/// contains (implementation), or what evidence has been produced (evidence) — a
-/// deliberately small subset of the full FAQ delta taxonomy for this MLP slice.
+/// contains (implementation), or what evidence has been produced (evidence).
+///
+/// This is a deliberately small subset of the full FAQ delta taxonomy for this MLP slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delta {
     /// No gap observed at this stage.
@@ -98,9 +100,38 @@ pub enum Standing {
     /// The structure scan itself failed (required type/field/method missing or
     /// mismatched). Carries a human-readable summary of the structural gap.
     Blocked(String),
-    /// Standing could not be determined (reserved for future reconciliation paths
-    /// not yet reached by this MLP slice's logic).
-    Unknown,
+    /// Standing could not be determined; carries the typed reason.
+    Unknown(UnknownReason),
+}
+
+/// Why a [`Standing::Unknown`] was produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownReason {
+    /// Structure scan is clean but no mutant result was recorded, so a structural scan
+    /// alone is the only evidence — insufficient for `Alive`.
+    NoMutantEvidence,
+}
+
+impl Standing {
+    /// Process exit code used by `chicago-claims-verify` for this standing.
+    ///
+    /// | Standing       | Exit |
+    /// |----------------|------|
+    /// | `Alive`        | 0    |
+    /// | `Blocked`      | 1    |
+    /// | `Unknown`      | 2    |
+    /// | `PartialAlive` | 3    |
+    ///
+    /// Usage, claim-load, and scan errors also exit 1.
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Alive => 0,
+            Self::Blocked(_) => 1,
+            Self::Unknown(_) => 2,
+            Self::PartialAlive(_) => 3,
+        }
+    }
 }
 
 /// The result of reconciling one [`Claim`] against its [`ScanResult`] and a set of
@@ -129,12 +160,45 @@ pub struct Reconciliation {
 /// Structural cleanliness requires: `scan.type_found` is `true`, and — when the
 /// claim requires the field to be private — `scan.field_is_private == Some(true)`,
 /// and every entry in `scan.methods_found` is `true`.
+///
+/// Evidence artifacts counted as produced by this call: `scan_result.json` (a scan was
+/// supplied) and `mutant_ledger.json` (when `mutants` is non-empty). Use
+/// [`reconcile_with_evidence`] to supply additional produced artifacts.
 #[must_use]
 pub fn reconcile(
     claim: &Claim,
     scan: ScanResult,
     mutants: Vec<(String, MutantClassification)>,
 ) -> Reconciliation {
+    reconcile_with_evidence(claim, scan, mutants, &[])
+}
+
+/// Like [`reconcile`], with `extra_evidence` naming additional produced artifacts
+/// (beyond the built-in `scan_result.json` / `mutant_ledger.json`).
+///
+/// Each name in `claim.evidence_required` must be produced, otherwise the standing
+/// cannot be `Alive`.
+#[must_use]
+pub fn reconcile_with_evidence(
+    claim: &Claim,
+    scan: ScanResult,
+    mutants: Vec<(String, MutantClassification)>,
+    extra_evidence: &[String],
+) -> Reconciliation {
+    let missing_evidence: Vec<&str> = claim
+        .evidence_required
+        .iter()
+        .map(String::as_str)
+        .filter(|name| {
+            let builtin = match *name {
+                "scan_result.json" => true,
+                "mutant_ledger.json" => !mutants.is_empty(),
+                _ => false,
+            };
+            !builtin && !extra_evidence.iter().any(|e| e == name)
+        })
+        .collect();
+
     let structure_gap = structural_gap(claim, &scan);
 
     if let Some(gap) = structure_gap {
@@ -154,10 +218,21 @@ pub fn reconcile(
         .map(|(id, classification)| format!("{id} => {classification:?}"))
         .collect();
 
-    let (implementation_to_evidence_delta, standing) = if unclean.is_empty() {
+    let (implementation_to_evidence_delta, standing) = if mutants.is_empty() {
+        (
+            Delta::EvidenceBelowRequiredLevel(
+                "no mutant results recorded; structural scan alone is insufficient".to_string(),
+            ),
+            Standing::Unknown(UnknownReason::NoMutantEvidence),
+        )
+    } else if unclean.is_empty() && missing_evidence.is_empty() {
         (Delta::None, Standing::Alive)
     } else {
-        let summary = unclean.join(", ");
+        let mut parts = unclean;
+        if !missing_evidence.is_empty() {
+            parts.push(format!("missing evidence: {}", missing_evidence.join(", ")));
+        }
+        let summary = parts.join(", ");
         (Delta::EvidenceBelowRequiredLevel(summary.clone()), Standing::PartialAlive(summary))
     };
 
@@ -307,6 +382,57 @@ mod tests {
             result.implementation_to_evidence_delta,
             Delta::EvidenceBelowRequiredLevel(_)
         ));
+    }
+
+    #[test]
+    fn clean_scan_with_zero_mutants_is_unknown_not_alive() {
+        let result = reconcile(&sample_claim(), clean_scan(), vec![]);
+
+        assert_eq!(result.standing, Standing::Unknown(UnknownReason::NoMutantEvidence));
+        assert!(matches!(
+            result.implementation_to_evidence_delta,
+            Delta::EvidenceBelowRequiredLevel(_)
+        ));
+    }
+
+    #[test]
+    fn unproduced_required_evidence_prevents_alive() {
+        let mut claim = sample_claim();
+        claim.evidence_required.push("external-report.md".to_string());
+        let mutants = vec![("m".to_string(), MutantClassification::KilledByIntendedOracle)];
+
+        let result = reconcile(&claim, clean_scan(), mutants.clone());
+        match result.standing {
+            Standing::PartialAlive(ref msg) => assert!(msg.contains("external-report.md")),
+            other => panic!("expected PartialAlive, got {other:?}"),
+        }
+
+        let result = reconcile_with_evidence(
+            &claim,
+            clean_scan(),
+            mutants,
+            &["external-report.md".to_string()],
+        );
+        assert_eq!(result.standing, Standing::Alive);
+    }
+
+    #[test]
+    fn mutant_ledger_evidence_requires_mutant_results() {
+        let mut claim = sample_claim();
+        claim.evidence_required.push("mutant_ledger.json".to_string());
+        let mutants = vec![("m".to_string(), MutantClassification::KilledByIntendedOracle)];
+
+        let result = reconcile(&claim, clean_scan(), mutants);
+
+        assert_eq!(result.standing, Standing::Alive);
+    }
+
+    #[test]
+    fn exit_codes_follow_documented_table() {
+        assert_eq!(Standing::Alive.exit_code(), 0);
+        assert_eq!(Standing::Blocked(String::new()).exit_code(), 1);
+        assert_eq!(Standing::Unknown(UnknownReason::NoMutantEvidence).exit_code(), 2);
+        assert_eq!(Standing::PartialAlive(String::new()).exit_code(), 3);
     }
 
     #[test]

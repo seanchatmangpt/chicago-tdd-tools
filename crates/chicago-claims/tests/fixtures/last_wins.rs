@@ -8,11 +8,11 @@ pub const FAULT_B: u32 = 0b0010;
 pub const EMPTY: u32 = 0;
 
 /// Corrupted union: keeps only `b` if `b` is non-empty, silently dropping `a`.
-pub fn union(a: u32, b: u32) -> u32 {
-    if b != EMPTY {
-        b
-    } else {
+pub const fn union(a: u32, b: u32) -> u32 {
+    if b == EMPTY {
         a
+    } else {
+        b
     }
 }
 

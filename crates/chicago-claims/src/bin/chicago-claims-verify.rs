@@ -1,14 +1,23 @@
 //! CLI: load a claim TOML, scan real source, activate all named mutants, reconcile,
-//! and print the report. Exits nonzero if the reconciled standing is `Blocked`.
+//! and print the report.
 //!
 //! Usage: `chicago-claims-verify <path-to-claim.toml>`
+//!
+//! Exit table (see `Standing::exit_code`):
+//!
+//! | Exit | Meaning |
+//! |------|---------|
+//! | 0 | `Alive` |
+//! | 1 | `Blocked`, or usage / claim-load / scan error |
+//! | 2 | `Unknown` (e.g. no mutant evidence) |
+//! | 3 | `PartialAlive` (surviving/unclean mutants or missing required evidence) |
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use chicago_claims::{
-    execute_mutant, reconcile, render_report, scan_required_structure, Claim, MutantClassification,
-    Standing,
+    execute_mutant, reconcile_with_evidence, render_report, scan_required_structure, Claim,
+    MutantClassification,
 };
 
 fn main() -> ExitCode {
@@ -69,13 +78,21 @@ fn main() -> ExitCode {
         })
         .collect();
 
-    let reconciliation = reconcile(&claim, scan_result, mutant_results);
+    // Extra evidence artifacts: any `evidence_required` name that exists as a file next
+    // to the claim TOML or in its parent directory counts as produced.
+    let claim_dir = Path::new(&claim_path).parent().unwrap_or_else(|| Path::new("."));
+    let search_dirs = [Some(claim_dir), claim_dir.parent()];
+    let extra_evidence: Vec<String> = claim
+        .evidence_required
+        .iter()
+        .filter(|name| search_dirs.iter().flatten().any(|d| d.join(name.as_str()).is_file()))
+        .cloned()
+        .collect();
+
+    let reconciliation =
+        reconcile_with_evidence(&claim, scan_result, mutant_results, &extra_evidence);
     let report = render_report(&claim, &reconciliation);
     println!("{report}");
 
-    if matches!(reconciliation.standing, Standing::Blocked(_)) {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    ExitCode::from(reconciliation.standing.exit_code())
 }

@@ -86,15 +86,14 @@ pub struct RequiredStructure {
 /// All three shapes are plain optional fields (matching the existing
 /// `RequiredStructure::forbidden_constructions` `#[serde(default)]` precedent)
 /// rather than a tagged enum, so existing TOML claims using the bare
-/// `fixture_path = "..."` shape continue to parse unchanged. A spec matching
-/// none of the three shapes, or more than one simultaneously, is not rejected at
-/// parse time (this schema does not encode the "exactly one" constraint
-/// structurally) — it is instead reported as a typed
-/// `mutate::MutantResolutionError` (`NoProviderShapeMatched` /
-/// `AmbiguousProviderShapes`) by `mutate::resolve_provider`, which
-/// `mutate::classify_mutant` collapses to `MutantClassification::
-/// InfrastructureBlocked` for backward compatibility with callers that only
-/// want a classification.
+/// `fixture_path = "..."` shape continue to parse unchanged. The "exactly one
+/// shape" constraint is enforced at load time by [`Claim::load_from_toml`] /
+/// [`Claim::from_toml_str`] (via [`MutantSpec::matched_shapes`]), which return
+/// [`ClaimError::InvalidMutantShape`] for a spec matching none or more than one
+/// shape. `mutate::resolve_provider` still re-checks the same constraint for
+/// callers that build a `MutantSpec` programmatically (typed
+/// `mutate::MutantResolutionError`), which `mutate::classify_mutant` collapses to
+/// `MutantClassification::InfrastructureBlocked`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
 pub struct MutantSpec {
     /// Mutant identifier (e.g. `"first-wins"`, `"last-wins"`, `"left-only"`,
@@ -168,7 +167,7 @@ pub struct MutantSpec {
     /// Patch-overlay shape, optional: directory containing the crate's own
     /// `Cargo.toml` to run `cargo test` from, relative to `repo_root` (e.g.
     /// `"crates/bcinr-cmca"` when `repo_root` is a whole workspace checkout).
-    /// Defaults to `"."` (repo_root itself is the crate root) when unset. Must
+    /// Defaults to `"."` (`repo_root` itself is the crate root) when unset. Must
     /// not be absolute and must not contain `..` path segments, same
     /// constraint and same typed refusal as `target_file`.
     #[serde(default)]
@@ -181,9 +180,46 @@ pub struct MutantSpec {
     pub timeout_secs: Option<u64>,
 }
 
+impl MutantSpec {
+    /// Labels of the provider shapes this spec fully populates, in the order
+    /// `fixture`, `cargo-feature`, `patch-overlay`. A valid spec yields exactly one.
+    #[must_use]
+    pub fn matched_shapes(&self) -> Vec<&'static str> {
+        let has_fixture = self.fixture_path.is_some();
+        let has_cargo_feature =
+            self.crate_path.is_some() && self.feature.is_some() && self.test_name.is_some();
+        let has_patch_overlay = self.repo_root.is_some()
+            && self.target_file.is_some()
+            && self.search_pattern.is_some()
+            && self.replace_pattern.is_some();
+        [
+            has_fixture.then_some("fixture"),
+            has_cargo_feature.then_some("cargo-feature"),
+            has_patch_overlay.then_some("patch-overlay"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
 /// Typed errors for claim loading. Never panics on malformed input.
 #[derive(Debug, Error)]
 pub enum ClaimError {
+    /// A mutant entry populates none, or more than one, of the three provider
+    /// shapes (fixture / cargo-feature / patch-overlay).
+    #[error(
+        "claim `{claim_id}` mutant `{mutant_id}` must populate exactly one provider shape, \
+         found {matched:?}"
+    )]
+    InvalidMutantShape {
+        /// Claim identifier.
+        claim_id: String,
+        /// Offending mutant identifier.
+        mutant_id: String,
+        /// Shapes that were fully populated (empty = none).
+        matched: Vec<&'static str>,
+    },
     /// The claim file could not be read from disk.
     #[error("failed to read claim file {path}: {source}")]
     Io {
@@ -215,8 +251,33 @@ impl Claim {
     pub fn load_from_toml(path: &Path) -> Result<Self, ClaimError> {
         let text = fs::read_to_string(path)
             .map_err(|source| ClaimError::Io { path: path.display().to_string(), source })?;
-        toml::from_str(&text)
-            .map_err(|source| ClaimError::Parse { path: path.display().to_string(), source })
+        Self::parse_and_validate(&text, &path.display().to_string())
+    }
+
+    /// Parse and validate a [`Claim`] from TOML text (`origin` labels errors).
+    ///
+    /// # Errors
+    ///
+    /// [`ClaimError::Parse`] on schema/TOML errors, [`ClaimError::InvalidMutantShape`]
+    /// when a mutant does not populate exactly one provider shape.
+    pub fn from_toml_str(text: &str, origin: &str) -> Result<Self, ClaimError> {
+        Self::parse_and_validate(text, origin)
+    }
+
+    fn parse_and_validate(text: &str, origin: &str) -> Result<Self, ClaimError> {
+        let claim: Self = toml::from_str(text)
+            .map_err(|source| ClaimError::Parse { path: origin.to_string(), source })?;
+        for m in &claim.mutants {
+            let matched = m.matched_shapes();
+            if matched.len() != 1 {
+                return Err(ClaimError::InvalidMutantShape {
+                    claim_id: claim.id.clone(),
+                    mutant_id: m.id.clone(),
+                    matched,
+                });
+            }
+        }
+        Ok(claim)
     }
 }
 
@@ -305,6 +366,48 @@ mod tests {
         match result {
             Err(ClaimError::Io { .. }) => {}
             other => panic!("expected ClaimError::Io, got {other:?}"),
+        }
+    }
+
+    const BASE: &str = r#"
+        id = "shape-claim"
+        evidence_required = []
+
+        [scope]
+        file = "x.rs"
+
+        [required]
+        type_name = "T"
+        field_name = "0"
+        field_must_be_private = true
+        required_methods = []
+    "#;
+
+    #[test]
+    fn mutant_with_no_shape_is_rejected_at_parse_time() {
+        let text = format!(
+            "{BASE}\n[[mutants]]\nid = \"m\"\ndescription = \"d\"\nintended_oracle_test = \"t\"\n"
+        );
+        match Claim::from_toml_str(&text, "mem") {
+            Err(ClaimError::InvalidMutantShape { mutant_id, matched, .. }) => {
+                assert_eq!(mutant_id, "m");
+                assert!(matched.is_empty());
+            }
+            other => panic!("expected InvalidMutantShape, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mutant_with_two_shapes_is_rejected_at_parse_time() {
+        let text = format!(
+            "{BASE}\n[[mutants]]\nid = \"m\"\ndescription = \"d\"\nintended_oracle_test = \"t\"\n\
+             fixture_path = \"f.rs\"\ncrate_path = \"/c\"\nfeature = \"f\"\ntest_name = \"t\"\n"
+        );
+        match Claim::from_toml_str(&text, "mem") {
+            Err(ClaimError::InvalidMutantShape { matched, .. }) => {
+                assert_eq!(matched, vec!["fixture", "cargo-feature"]);
+            }
+            other => panic!("expected InvalidMutantShape, got {other:?}"),
         }
     }
 
