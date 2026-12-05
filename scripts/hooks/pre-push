@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Chicago TDD Tools Pre-Push Hook
 # FMEA Fix: Comprehensive validation before push (RPN: 378 → 9)
 #
@@ -16,6 +16,16 @@
 # To remove hook: rm .git/hooks/pre-push
 
 set -euo pipefail
+
+# Accept GNU `timeout` or `gtimeout` (coreutils on stock macOS).
+if ! command -v timeout >/dev/null 2>&1; then
+    if command -v gtimeout >/dev/null 2>&1; then
+        timeout() { gtimeout "$@"; }
+    else
+        echo "⚠️  neither timeout nor gtimeout on PATH; gates run without time bounds" >&2
+        timeout() { shift; "$@"; }
+    fi
+fi
 
 # Allow bypass for emergency situations only
 if [ -n "${SKIP_PRE_PUSH_CHECK:-}" ]; then
@@ -58,22 +68,19 @@ echo ""
 echo "Gate 2.5/6: TODO & error handling check..."
 # Check for unwrap/expect in production code (same as pre-commit)
 PROD_FILES=$(find src proc_macros/src -name '*.rs' -type f 2>/dev/null | \
-  grep -v '/test' | grep -v '/tests/' | grep -v 'build.rs' || true)
+  grep -v '/test' | grep -v '/tests/' | grep -vE '(^|/)build\.rs$' || true)
 
 if [ -n "$PROD_FILES" ]; then
     UNWRAP_COUNT=0
     for FILE in $PROD_FILES; do
-        if grep -q '#\[cfg(test)\]' "$FILE" 2>/dev/null; then
-            continue
-        fi
         if grep -qE '#!?\[allow\(clippy::(unwrap|expect)_used\)\]' "$FILE" 2>/dev/null; then
             continue
         fi
-        # Count unwrap/expect occurrences, excluding doc-comment lines
-        # (e.g. `///     .expect("...")` in an example code block is
-        # documentation, not production code -- counting it was a false
-        # positive that blocked pushes with no real unwrap/expect added).
-        COUNT=$(grep -vE '^\s*//[/!]' "$FILE" 2>/dev/null | grep -cE '\.unwrap\(\)|\.expect\(' || true)
+        # Count unwrap/expect occurrences, doc-comment lines included (doc examples
+        # use `?`). Exemption begins only at a #[cfg(test)] whose next non-blank,
+        # non-attribute line is a `mod` block (the trailing test module); a
+        # `#[cfg(test)] use ...` before production code exempts nothing.
+        COUNT=$(awk -v re='[.]unwrap[(][)]|[.]expect[(]' 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) exit; p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; next} $0 ~ re {n++} END{print n+0}' "$FILE" 2>/dev/null || true)
         if [ -z "$COUNT" ]; then
             COUNT=0
         fi
@@ -103,19 +110,14 @@ echo ""
 # Gate 3: Formatting check
 echo "Gate 3/6: Formatting check..."
 # Save git state before formatting
-BEFORE_FMT=$(git diff --name-only 2>/dev/null || true)
-FMT_OUTPUT=$(timeout 10s just fmt 2>&1) || FMT_EXIT=$?
+# Non-mutating: `cargo fmt --check` never rewrites the working tree.
+FMT_OUTPUT=$(timeout 60s cargo fmt --all -- --check 2>&1) || FMT_EXIT=$?
 if [ -n "${FMT_EXIT:-}" ]; then
-    echo "❌ ERROR: just fmt failed"
+    echo "❌ ERROR: Code is not formatted (cargo fmt --check exit ${FMT_EXIT})"
     echo ""
     echo "Last 20 lines of fmt output:"
     echo "$FMT_OUTPUT" | tail -20
-    exit 1
-fi
-# Check if formatting changed anything
-AFTER_FMT=$(git diff --name-only 2>/dev/null || true)
-if [ "$BEFORE_FMT" != "$AFTER_FMT" ]; then
-    echo "❌ ERROR: Code is not formatted"
+    echo ""
     echo "Run 'just fmt' to format code"
     exit 1
 fi

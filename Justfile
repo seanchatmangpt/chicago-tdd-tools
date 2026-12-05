@@ -20,8 +20,18 @@ default:
 # Core development
 # ---------------------------------------------------------------------------
 
+# Accepts GNU `timeout` or `gtimeout` (coreutils on stock macOS). Recipes call
+# `timeout`; when only `gtimeout` exists, symlink it onto PATH.
 timeout-check:
-    command -v timeout
+    #!/usr/bin/env bash
+    set -uo pipefail
+    if command -v timeout >/dev/null 2>&1; then command -v timeout; exit 0; fi
+    if command -v gtimeout >/dev/null 2>&1; then
+      echo "gtimeout found at $(command -v gtimeout); recipes invoke 'timeout' — alias it: ln -s \"$(command -v gtimeout)\" /usr/local/bin/timeout" >&2
+      command -v gtimeout; exit 0
+    fi
+    echo "❌ neither timeout nor gtimeout on PATH (macOS: brew install coreutils)" >&2
+    exit 1
 
 check:
     timeout 30s cargo check --all-targets
@@ -184,6 +194,56 @@ test-assurance-integration:
     timeout 600s cargo test --test chicago_test_macro_tests
     timeout 600s cargo test --test trybuild
 
+# Sovereign Rig Compiler unit + all Chicago round-trip integration suites + CLI tests
+# (hermetic: --locked --offline on the rust-toolchain.toml pin)
+test-rig:
+    CARGO_NET_OFFLINE=true timeout 300s cargo test --lib --locked --offline --features all-assurance,rig-compiler rig_compiler::
+    CARGO_NET_OFFLINE=true timeout 600s cargo test --locked --offline --features all-assurance,rig-compiler,cli-proof \
+      --test rig_wasm_saboteur_court \
+      --test rig_valim_pipeline_roundtrip \
+      --test rig_valim_api_surface \
+      --test rig_valim_ocel_roundtrip \
+      --test rig_daniel_admission_court \
+      --test rig_mccord_cli_roundtrip \
+      --test rig_mccord_bus_stream \
+      --test rig_armstrong_fault_isolation \
+      --test rig_armstrong_adversarial \
+      --test rig_rustcore_cartography \
+      --test rig_rustcore_crypto_roundtrip \
+      --test rig_daniel_lithography \
+      --test rig_armstrong_patrol \
+      --test rig_armstrong_dissimilar_voter \
+      --test rig_mccord_loopback \
+      --test rig_mccord_stream_historian \
+      --test rig_rustcore_guest_machine \
+      --test rig_public_ontology_roundtrip \
+      --test run_court_cli_tests
+
+# Sovereign governance verification (strict clippy + rig tests + hermetic build)
+verify-gov:
+    timeout 300s cargo clippy -p chicago-tdd-tools --lib --all-features -- \
+      -W clippy::all \
+      -W clippy::pedantic \
+      -W clippy::nursery \
+      -W clippy::cargo \
+      -D warnings \
+      -D clippy::unwrap_used \
+      -D clippy::expect_used \
+      -D clippy::panic \
+      -D clippy::print_stdout \
+      -D clippy::print_stderr
+    timeout 300s cargo clippy -p chicago-tdd-tools --bin ctdd_rig_compile --bin run_court --all-features -- \
+      -W clippy::all \
+      -W clippy::pedantic \
+      -W clippy::nursery \
+      -W clippy::cargo \
+      -D warnings \
+      -D clippy::unwrap_used \
+      -D clippy::expect_used \
+      -D clippy::panic
+    just test-rig
+    just verify-hermetic
+
 # NATO courts: fast tier (always-run courts; tier-3 via nato-courts-full)
 test-nato:
     timeout 300s cargo nextest run --lib --features nato nato::
@@ -249,11 +309,23 @@ verify-hermetic:
     CARGO_NET_OFFLINE=true timeout 600s cargo build --locked --offline --features conformance
     CARGO_NET_OFFLINE=true timeout 600s cargo build --locked --offline --features ledger
     CARGO_NET_OFFLINE=true timeout 600s cargo build --locked --offline --features nato
+    CARGO_NET_OFFLINE=true timeout 600s cargo build --locked --offline --features rig-compiler
     CARGO_NET_OFFLINE=true timeout 600s cargo test --locked --offline --features conformance --no-run
 
 # Mutation gate: zero killable survivors in the assurance modules (PRD)
 check-mutation-gate:
-    timeout 300s cargo mutants --all-features --file src/conformance --file src/nato --file src/ledger
+    #!/usr/bin/env bash
+    set -uo pipefail
+    # cargo-mutants exit codes: 0 all caught, 2 missed mutants, 3 timeouts, 4 baseline failed.
+    rm -rf mutants.out
+    timeout 3600s cargo mutants --all-features --timeout 120 --file src/conformance --file src/nato --file src/ledger
+    RC=$?
+    if [ "$RC" -ne 0 ]; then echo "❌ Mutation gate failed (cargo mutants exit $RC)"; exit 1; fi
+    # Survivor-count assertion: missed.txt must exist-and-be-empty or be absent only when outcomes exist.
+    if [ ! -f mutants.out/outcomes.json ]; then echo '❌ Mutation gate produced no mutants.out/outcomes.json (vacuous run)'; exit 1; fi
+    SURVIVORS=$(wc -l < mutants.out/missed.txt 2>/dev/null | tr -d '[:space:]'); SURVIVORS=${SURVIVORS:-0}
+    if [ "$SURVIVORS" -gt 0 ]; then echo "❌ Mutation gate: $SURVIVORS surviving mutant(s) in mutants.out/missed.txt"; exit 1; fi
+    echo '✅ Mutation gate: 0 survivors'
 
 # NATO tier-2: named medium-cost subset of the (all tier-3-marked) ignored
 # courts — no tests carry a `nato_tier2` marker, so this recipe selects the
@@ -301,6 +373,25 @@ test-integration: docker-check
 test-all: test-unit docker-check test-integration
 
 test-full-integration: timeout-check test-unit docker-check test-integration
+
+# Feature-matrix compile check: no-default, default, and each single feature
+# that no other recipe builds alone (audit: feature-matrix).
+check-feature-matrix:
+    timeout 300s cargo check --no-default-features
+    timeout 300s cargo check
+    timeout 300s cargo check --no-default-features --features rig-compiler
+    timeout 300s cargo check --no-default-features --features combinatorial-plan-cli
+    timeout 300s cargo check --no-default-features --features concurrency-testing
+    timeout 300s cargo check --no-default-features --features parameterized-testing
+    timeout 300s cargo check --no-default-features --features property-testing
+    timeout 300s cargo check -p ctt-wasm-guest --features guest-abi-v1
+
+# Feature-gated test targets with their exact feature sets (the #![cfg(feature)]
+# header of each file; a missing feature is a silent 0-test run).
+test-feature-matrix:
+    timeout 600s cargo test --test run_court_cli_tests --features nato
+    timeout 600s cargo test --test temp_workspace_tests --features cli-proof
+    timeout 600s cargo test -p ctt-wasm-guest --features guest-abi-v1
 
 check-examples:
     timeout 300s cargo check --examples --all-features
@@ -394,8 +485,11 @@ check-unwrap-staged:
     COUNT=0
     for f in $STAGED; do
       if [[ "$f" =~ /(test|tests|example|examples|bench|benches)/ ]] || [[ "$f" == *"build.rs" ]] || [[ "$f" =~ ^(test|tests|example|examples|bench|benches)/ ]]; then continue; fi
-      if timeout 3s grep -qE '#!?\[allow\(clippy::unwrap_used\)\]' "$f" 2>/dev/null || timeout 3s grep -q '#\[cfg(test)\]' "$f" 2>/dev/null; then continue; fi
-      UNWRAPS=$(timeout 3s git diff --cached "$f" 2>/dev/null | grep -E '^\+' | grep -c '\.unwrap()' 2>/dev/null | tr -d '[:space:]')
+      if timeout 3s grep -qE '#!?\[allow\(clippy::unwrap_used\)\]' "$f" 2>/dev/null; then continue; fi
+      # Exemption covers only added lines at/after a #[cfg(test)] immediately followed (next non-blank,
+      # non-attribute line) by a `mod` block; `#[cfg(test)] use ...` exempts nothing. LIM=0: no exemption.
+      LIM=$(awk 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) {print pl; f=1; exit} p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; pl=NR; next} END{if (!f) print 0}' "$f" 2>/dev/null); LIM=${LIM:-0}
+      UNWRAPS=$(timeout 3s git diff --cached -U0 "$f" 2>/dev/null | awk -v lim="$LIM" '/^@@/{match($0,/\+[0-9]+/); ln=substr($0,RSTART+1,RLENGTH-1)+0; next} /^\+\+\+/{next} /^\+/{ if ((lim==0 || ln<lim) && $0 ~ /\.unwrap\(\)/) n++; ln++ } END{print n+0}')
       if [ -z "$UNWRAPS" ]; then UNWRAPS=0; fi
       if [ "$UNWRAPS" -gt 0 ] 2>/dev/null; then echo "❌ $f: $UNWRAPS unwrap() call(s)"; COUNT=$((COUNT + UNWRAPS)); fi
     done
@@ -409,8 +503,11 @@ check-expect-staged:
     COUNT=0
     for f in $STAGED; do
       if [[ "$f" =~ /(test|tests|example|examples|bench|benches)/ ]] || [[ "$f" == *"build.rs" ]] || [[ "$f" =~ ^(test|tests|example|examples|bench|benches)/ ]]; then continue; fi
-      if timeout 3s grep -qE '#!?\[allow\(clippy::expect_used\)\]' "$f" 2>/dev/null || timeout 3s grep -q '#\[cfg(test)\]' "$f" 2>/dev/null; then continue; fi
-      EXPECTS=$(timeout 3s git diff --cached "$f" 2>/dev/null | grep -E '^\+' | grep -c '\.expect(' 2>/dev/null | tr -d '[:space:]')
+      if timeout 3s grep -qE '#!?\[allow\(clippy::expect_used\)\]' "$f" 2>/dev/null; then continue; fi
+      # Exemption covers only added lines at/after a #[cfg(test)] immediately followed (next non-blank,
+      # non-attribute line) by a `mod` block; `#[cfg(test)] use ...` exempts nothing. LIM=0: no exemption.
+      LIM=$(awk 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) {print pl; f=1; exit} p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; pl=NR; next} END{if (!f) print 0}' "$f" 2>/dev/null); LIM=${LIM:-0}
+      EXPECTS=$(timeout 3s git diff --cached -U0 "$f" 2>/dev/null | awk -v lim="$LIM" '/^@@/{match($0,/\+[0-9]+/); ln=substr($0,RSTART+1,RLENGTH-1)+0; next} /^\+\+\+/{next} /^\+/{ if ((lim==0 || ln<lim) && $0 ~ /\.expect\(/) n++; ln++ } END{print n+0}')
       if [ -z "$EXPECTS" ]; then EXPECTS=0; fi
       if [ "$EXPECTS" -gt 0 ] 2>/dev/null; then echo "❌ $f: $EXPECTS expect() call(s)"; COUNT=$((COUNT + EXPECTS)); fi
     done
@@ -451,11 +548,12 @@ check-unwrap-all:
     #!/usr/bin/env bash
     set -uo pipefail
     COUNT=$(timeout 8s find src proc_macros/src -name '*.rs' -type f 2>/dev/null \
-      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -v 'build.rs' | grep -v '/target/' \
+      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -vE '(^|/)build\.rs$' | grep -v '/target/' \
       | while IFS= read -r f || [ -n "$f" ]; do
           if [ -n "$f" ] && [ -f "$f" ]; then
-            if timeout 3s grep -qE '#!?\[allow\(clippy::unwrap_used\)\]' "$f" 2>/dev/null || timeout 3s grep -q '#\[cfg(test)\]' "$f" 2>/dev/null; then continue; fi
-            timeout 3s grep -c '\.unwrap()' "$f" 2>/dev/null | tr -d '[:space:]' || echo '0'
+            if timeout 3s grep -qE '#!?\[allow\(clippy::unwrap_used\)\]' "$f" 2>/dev/null; then continue; fi
+            # Exempt only a trailing `#[cfg(test)] mod`; doc-comment lines count.
+            awk -v re='[.]unwrap[(][)]' 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) exit; p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; next} $0 ~ re {n++} END{print n+0}' "$f" 2>/dev/null
           fi
         done | awk '{s+=$1} END {print s+0}' || echo '0')
     if [ -z "$COUNT" ]; then COUNT=0; fi
@@ -465,11 +563,12 @@ check-expect-all:
     #!/usr/bin/env bash
     set -uo pipefail
     COUNT=$(timeout 8s find src proc_macros/src -name '*.rs' -type f 2>/dev/null \
-      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -v 'build.rs' | grep -v '/target/' \
+      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -vE '(^|/)build\.rs$' | grep -v '/target/' \
       | while IFS= read -r f || [ -n "$f" ]; do
           if [ -n "$f" ] && [ -f "$f" ]; then
-            if timeout 3s grep -qE '#!?\[allow\(clippy::expect_used\)\]' "$f" 2>/dev/null || timeout 3s grep -q '#\[cfg(test)\]' "$f" 2>/dev/null; then continue; fi
-            timeout 3s grep -c '\.expect(' "$f" 2>/dev/null | tr -d '[:space:]' || echo '0'
+            if timeout 3s grep -qE '#!?\[allow\(clippy::expect_used\)\]' "$f" 2>/dev/null; then continue; fi
+            # Exempt only a trailing `#[cfg(test)] mod`; doc-comment lines count.
+            awk -v re='[.]expect[(]' 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) exit; p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; next} $0 ~ re {n++} END{print n+0}' "$f" 2>/dev/null
           fi
         done | awk '{s+=$1} END {print s+0}' || echo '0')
     if [ -z "$COUNT" ]; then COUNT=0; fi
@@ -479,7 +578,7 @@ check-todo-all:
     #!/usr/bin/env bash
     set -euo pipefail
     COUNT=$(timeout 8s find src proc_macros/src -name '*.rs' -type f 2>/dev/null \
-      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -v 'build.rs' | grep -v '/target/' \
+      | grep -v '/tests/' | grep -v '/test/' | grep -v '/example' | grep -vE '(^|/)build\.rs$' | grep -v '/target/' \
       | xargs timeout 8s grep 'TODO:' 2>/dev/null | grep -v 'FUTURE:' | wc -l | tr -d '[:space:]' || echo '0')
     COUNT=${COUNT:-0}
     if [ "$COUNT" -gt 0 ] 2>/dev/null; then echo "❌ ERROR: $COUNT TODO comments found in production code"; exit 1; fi
@@ -532,17 +631,19 @@ ci-local: timeout-check
 
     echo "4️⃣  Production code safety check (unwrap/expect)..."
     PROD_FILES=$(find src proc_macros/src -name '*.rs' -type f 2>/dev/null | \
-      grep -v '/test' | grep -v '/tests/' | grep -v 'build.rs' || true)
+      grep -v '/test' | grep -v '/tests/' | grep -vE '(^|/)build\.rs$' || true)
 
     if [ -z "$PROD_FILES" ]; then
       echo "✅ No production files to check"
     else
       UNWRAP_COUNT=0
       for FILE in $PROD_FILES; do
-        if grep -q '#\[cfg(test)\]' "$FILE" 2>/dev/null; then
+        if grep -qE '#!?\[allow\(clippy::(unwrap|expect)_used\)\]' "$FILE" 2>/dev/null; then
           continue
         fi
-        COUNT=$(grep -c '\.unwrap()\|\.expect(' "$FILE" 2>/dev/null || echo "0")
+        # Exempt only a trailing `#[cfg(test)] mod`; doc-comment lines count (same as check-unwrap-all).
+        COUNT=$(awk -v re='[.]unwrap[(][)]|[.]expect[(]' 'p && !($0 ~ /^[ \t]*\/\//) { if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#\[/) next; if ($0 ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]/ && $0 !~ /;[ \t]*$/) exit; p=0 } /^[ \t]*#\[cfg\((all\()?test[,)]/ {p=1; next} $0 ~ re {n++} END{print n+0}' "$FILE" 2>/dev/null || true)
+        COUNT=${COUNT:-0}
         UNWRAP_COUNT=$((UNWRAP_COUNT + COUNT))
       done
 
@@ -567,7 +668,7 @@ ci-local: timeout-check
     echo "Your code should pass CI. Push with confidence!"
 
 # Run CI pipeline (unit tests only, excludes slow integration tests)
-ci: timeout-check fmt lint test-unit docs-check audit-all
+ci: timeout-check fmt lint test-unit docs-check audit-all check-feature-matrix
 
 # ---------------------------------------------------------------------------
 # Security and audit
@@ -660,8 +761,7 @@ release-validate-examples:
 
 release-validate-precommit: pre-commit
 
-release-validate-security:
-    -@just audit
+release-validate-security: audit
 
 release-validate-testcontainers:
     #!/usr/bin/env bash
@@ -680,18 +780,22 @@ release-validate-testcontainers:
 release-validate-git-push:
     #!/usr/bin/env bash
     set -uo pipefail
-    UNPUSHED=$(git log origin/main..HEAD 2>/dev/null || git log origin/master..HEAD 2>/dev/null || true)
+    # Fail closed: an unresolvable remote ref is a failure, not "nothing unpushed".
+    if git rev-parse --verify -q origin/main >/dev/null; then REF=origin/main
+    elif git rev-parse --verify -q origin/master >/dev/null; then REF=origin/master
+    else echo '🚨 CRITICAL: neither origin/main nor origin/master exists; cannot verify push state'; exit 1; fi
+    UNPUSHED=$(git rev-list "$REF..HEAD") || { echo "🚨 CRITICAL: git rev-list $REF..HEAD failed"; exit 1; }
     if [ -n "$UNPUSHED" ]; then
-      echo '⚠️  WARNING: Local commits not pushed to remote'
-      git log --oneline origin/main..HEAD 2>/dev/null || git log --oneline origin/master..HEAD 2>/dev/null || true
+      echo "🚨 CRITICAL: Local commits not pushed to $REF"
+      git log --oneline "$REF..HEAD"
       exit 1
     fi
-    echo '✅ All commits pushed to remote'
+    echo "✅ All commits pushed to $REF"
 
 release-validate-docs: docs-check
 
 # Comprehensive release validation (all FMEA failure mode checks)
-release-validate: timeout-check check-mutation-gate release-validate-git-state release-validate-artifacts release-validate-version release-validate-compilation release-validate-examples release-validate-precommit release-validate-security release-validate-testcontainers release-validate-docs
+release-validate: timeout-check check-mutation-gate release-validate-git-state release-validate-git-push release-validate-artifacts release-validate-version release-validate-compilation release-validate-examples release-validate-precommit release-validate-security release-validate-testcontainers release-validate-docs
 
 release: release-validate ci docs-build
 
@@ -736,14 +840,30 @@ import 'weaver-toolkit/weaver.just'
 # Spec harness (Chatman Equation conformance)
 # ---------------------------------------------------------------------------
 
+# Runs spec-harness tests (no --nocapture: libtest result lines must be on stdout), tees the
+# output, then feeds it to generate_receipt (writes spec-harness/CERTIFICATION.json).
 spec: timeout-check
-    timeout 60s cargo test --manifest-path spec-harness/Cargo.toml --lib -- --nocapture
+    #!/usr/bin/env bash
+    set -uo pipefail
+    TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
+    timeout 300s cargo test --manifest-path spec-harness/Cargo.toml --lib 2>&1 | tee "$TMP"
+    TEST_RC=${PIPESTATUS[0]}
+    timeout 300s cargo run --manifest-path spec-harness/Cargo.toml --bin generate_receipt < "$TMP"
+    RECEIPT_RC=$?
+    echo "spec: test exit=$TEST_RC receipt exit=$RECEIPT_RC"
+    if [ "$TEST_RC" -ne 0 ] || [ "$RECEIPT_RC" -ne 0 ]; then exit 1; fi
 
 spec-check: timeout-check
     #!/usr/bin/env bash
-    echo '🔍 Checking spec harness theorem coverage...'
-    timeout 300s cargo test --manifest-path spec-harness/Cargo.toml --lib -- --nocapture 2>&1 | grep -E '^test result:' || (echo '❌ Spec harness tests failed'; exit 1)
-    echo '✅ Spec conformance verified: 100% theorem coverage'
+    set -uo pipefail
+    echo '🔍 Checking spec harness tests...'
+    OUT=$(timeout 300s cargo test --manifest-path spec-harness/Cargo.toml --lib -- --nocapture 2>&1)
+    RC=$?
+    echo "$OUT"
+    if [ "$RC" -ne 0 ]; then echo "❌ Spec harness tests failed (exit $RC)"; exit 1; fi
+    if echo "$OUT" | grep -qE '^test result: FAILED|[1-9][0-9]* failed'; then echo '❌ Spec harness reported failed tests'; exit 1; fi
+    if ! echo "$OUT" | grep -qE '^test result: ok\. [1-9][0-9]* passed'; then echo '❌ Spec harness ran zero passing tests'; exit 1; fi
+    echo '✅ Spec harness tests passed'
 
 spec-view:
     cat spec-harness/THEOREM_MAPPING.md

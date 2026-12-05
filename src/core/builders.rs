@@ -23,7 +23,7 @@ use crate::observability::otel::types::{Span, SpanContext, SpanId, SpanStatus, T
 #[cfg(feature = "otel")]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "otel")]
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "otel")]
 static SPAN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -45,6 +45,19 @@ fn generate_span_id() -> SpanId {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(1);
     SpanId(nanos.wrapping_add(counter.wrapping_mul(0x517c_c1b7_2722_0a95)))
+}
+
+/// Milliseconds since `UNIX_EPOCH`, saturating to `0` if the clock reads before the epoch.
+///
+/// The span-building APIs that use this are infallible by signature, so a pre-1970 clock
+/// degrades to a zero timestamp instead of panicking.
+#[cfg(feature = "otel")]
+fn now_millis_saturating() -> u64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_millis();
+    u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
 // ============================================================================
@@ -79,6 +92,14 @@ pub enum BuilderError {
     #[error("Validation failed: {detail}")]
     BuildFailure {
         /// The validation hook's failure message.
+        detail: String,
+    },
+    /// Validation passed but serializing the data to the requested format failed.
+    #[error("{format} serialization failed: {detail}")]
+    Serialization {
+        /// Target format (`json`, `yaml` or `toml`).
+        format: &'static str,
+        /// The serializer's error message.
         detail: String,
     },
 }
@@ -116,7 +137,7 @@ type ValidationFn = Box<dyn Fn(&HashMap<String, String>) -> Result<(), BuilderEr
 ///     .with_var("key", "value")
 ///     .build();
 ///
-/// assert_eq!(data.get("key").unwrap(), "value");
+/// assert_eq!(data.get("key").map(String::as_str), Some("value"));
 /// ```
 pub struct TestDataBuilder {
     data: HashMap<String, String>,
@@ -154,6 +175,7 @@ impl TestDataBuilder {
     /// # Example
     ///
     /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use chicago_tdd_tools::builders::TestDataBuilder;
     ///
     /// // Register a preset for valid orders
@@ -162,13 +184,15 @@ impl TestDataBuilder {
     ///         .with_var("order_id", "ORD-001")
     ///         .with_var("amount", "100.00")
     ///         .with_var("status", "pending")
-    /// });
+    /// })?;
     ///
     /// // Use the preset
-    /// let data = TestDataBuilder::preset("valid_order")
-    ///     .unwrap()
+    /// let data = TestDataBuilder::preset("valid_order")?
     ///     .with_var("customer_id", "12345")
     ///     .build();
+    /// assert_eq!(data.get("customer_id").map(String::as_str), Some("12345"));
+    /// # Ok(())
+    /// # }
     /// ```
     ///
     /// # Errors
@@ -195,6 +219,7 @@ impl TestDataBuilder {
     /// # Example
     ///
     /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use chicago_tdd_tools::builders::TestDataBuilder;
     ///
     /// // First register a preset
@@ -202,13 +227,15 @@ impl TestDataBuilder {
     ///     builder
     ///         .with_var("order_id", "ORD-001")
     ///         .with_var("status", "pending")
-    /// }).ok();
+    /// })?;
     ///
     /// // Then use it
-    /// let data = TestDataBuilder::preset("valid_order")
-    ///     .unwrap()
+    /// let data = TestDataBuilder::preset("valid_order")?
     ///     .with_var("customer_id", "12345")
     ///     .build();
+    /// assert_eq!(data.get("customer_id").map(String::as_str), Some("12345"));
+    /// # Ok(())
+    /// # }
     /// ```
     ///
     /// # Errors
@@ -404,14 +431,21 @@ impl TestDataBuilder {
     /// # Panics
     ///
     /// Panics if validation fails (for backward compatibility with non-validation usage).
+    /// Use [`Self::try_build_json`] for a non-panicking variant.
     pub fn build_json(self) -> Result<Value, serde_json::Error> {
-        if let Err(e) = self.run_validations() {
-            #[allow(clippy::panic)] // Intentional: panic on validation failure for backward compat
-            {
-                panic!("Validation failed: {e}");
-            }
-        }
-        serde_json::to_value(&self.data)
+        serde_json::to_value(self.build())
+    }
+
+    /// Build test data as JSON without panicking.
+    ///
+    /// # Errors
+    ///
+    /// [`BuilderError`] validation variants if a hook fails, or
+    /// [`BuilderError::Serialization`] if JSON serialization fails.
+    pub fn try_build_json(self) -> Result<Value, BuilderError> {
+        let data = self.try_build()?;
+        serde_json::to_value(data)
+            .map_err(|e| BuilderError::Serialization { format: "json", detail: e.to_string() })
     }
 
     /// Build test data as YAML
@@ -425,15 +459,21 @@ impl TestDataBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if validation fails.
+    /// Panics if validation fails. Use [`Self::try_build_yaml`] for a non-panicking variant.
     pub fn build_yaml(self) -> Result<String, serde_yaml_ng::Error> {
-        if let Err(e) = self.run_validations() {
-            #[allow(clippy::panic)]
-            {
-                panic!("Validation failed: {e}");
-            }
-        }
-        serde_yaml_ng::to_string(&self.data)
+        serde_yaml_ng::to_string(&self.build())
+    }
+
+    /// Build test data as YAML without panicking.
+    ///
+    /// # Errors
+    ///
+    /// [`BuilderError`] validation variants if a hook fails, or
+    /// [`BuilderError::Serialization`] if YAML serialization fails.
+    pub fn try_build_yaml(self) -> Result<String, BuilderError> {
+        let data = self.try_build()?;
+        serde_yaml_ng::to_string(&data)
+            .map_err(|e| BuilderError::Serialization { format: "yaml", detail: e.to_string() })
     }
 
     /// Build test data as TOML
@@ -447,15 +487,21 @@ impl TestDataBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if validation fails.
+    /// Panics if validation fails. Use [`Self::try_build_toml`] for a non-panicking variant.
     pub fn build_toml(self) -> Result<String, toml::ser::Error> {
-        if let Err(e) = self.run_validations() {
-            #[allow(clippy::panic)]
-            {
-                panic!("Validation failed: {e}");
-            }
-        }
-        toml::to_string(&self.data)
+        toml::to_string(&self.build())
+    }
+
+    /// Build test data as TOML without panicking.
+    ///
+    /// # Errors
+    ///
+    /// [`BuilderError`] validation variants if a hook fails, or
+    /// [`BuilderError::Serialization`] if TOML serialization fails.
+    pub fn try_build_toml(self) -> Result<String, BuilderError> {
+        let data = self.try_build()?;
+        toml::to_string(&data)
+            .map_err(|e| BuilderError::Serialization { format: "toml", detail: e.to_string() })
     }
 
     /// Build test data as `HashMap`
@@ -465,16 +511,17 @@ impl TestDataBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if any validation hook returns an error.
+    /// Panics if any validation hook returns an error. Use [`Self::try_build`] instead
+    /// to handle validation failure as a value.
     #[must_use]
     pub fn build(self) -> HashMap<String, String> {
-        if let Err(e) = self.run_validations() {
-            #[allow(clippy::panic)] // Intentional: panic on validation failure for backward compat
-            {
-                panic!("Validation failed: {e}");
-            }
+        match self.try_build() {
+            Ok(data) => data,
+            #[allow(clippy::panic)]
+            // JUSTIFICATION: documented backward-compatible contract; the single panic site
+            // for build/build_json/build_yaml/build_toml. Non-panicking path is try_build*.
+            Err(e) => panic!("Validation failed: {e}"),
         }
-        self.data
     }
 
     /// Build test data with validation
@@ -562,7 +609,7 @@ impl Default for TestDataBuilder {
 ///     .with_var("key2", "value2")
 ///     .build();
 ///
-/// assert_eq!(data.get("key1").unwrap(), "value1");
+/// assert_eq!(data.get("key1").map(String::as_str), Some("value1"));
 /// ```
 pub struct GenericTestDataBuilder<K, V> {
     data: HashMap<String, String>,
@@ -613,19 +660,11 @@ where
 
     /// Build test data with OTEL span instrumentation
     ///
-    /// # Panics
-    ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// A system clock before `UNIX_EPOCH` yields a zero timestamp rather than a panic.
     #[cfg(feature = "otel")]
     #[must_use]
     pub fn build_with_otel(self, span_name: &str) -> (HashMap<String, String>, Span) {
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let start_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let start_time = now_millis_saturating();
 
         let mut span = Span::new_active(
             SpanContext::root(generate_trace_id(), generate_span_id(), 1),
@@ -639,13 +678,7 @@ where
         span.attributes.insert("operation".to_string(), "build_test_data".to_string());
         span.attributes.insert("item_count".to_string(), self.data.len().to_string());
 
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let end_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let end_time = now_millis_saturating();
 
         // End time should always be >= start time in normal operation
         // If this fails, it indicates a system clock issue
@@ -699,7 +732,7 @@ where
 ///     .with_var("port", "8080")
 ///     .build();
 ///
-/// assert_eq!(data.get("port").unwrap(), "8080");
+/// assert_eq!(data.get("port").map(String::as_str), Some("8080"));
 /// ```
 pub struct ValidatedTestDataBuilder<T> {
     data: HashMap<String, String>,
@@ -729,19 +762,11 @@ impl<T> ValidatedTestDataBuilder<T> {
 
     /// Start OTEL span for this builder
     ///
-    /// # Panics
-    ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// A system clock before `UNIX_EPOCH` yields a zero timestamp rather than a panic.
     #[cfg(feature = "otel")]
     #[must_use]
     pub fn start_span(mut self, span_name: &str) -> Self {
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let start_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let start_time = now_millis_saturating();
 
         let span = Span::new_active(
             SpanContext::root(generate_trace_id(), generate_span_id(), 1),
@@ -764,22 +789,14 @@ impl<T> ValidatedTestDataBuilder<T> {
 
     /// Build test data with OTEL span (if started)
     ///
-    /// # Panics
-    ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// A system clock before `UNIX_EPOCH` yields a zero timestamp rather than a panic.
     #[cfg(feature = "otel")]
     #[must_use]
     pub fn build_with_otel(mut self) -> (HashMap<String, String>, Option<Span>) {
         let mut span = self.span.take();
 
         if let Some(ref mut s) = span {
-            #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-            #[allow(clippy::cast_possible_truncation)]
-            // Milliseconds since epoch won't exceed u64::MAX for many years
-            let end_time = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("SystemTime should always be after UNIX_EPOCH")
-                .as_millis() as u64;
+            let end_time = now_millis_saturating();
 
             // End time should always be >= start time in normal operation
             if let Err(e) = s.complete(end_time) {
@@ -929,6 +946,42 @@ mod tests {
     // ========================================================================
     // 1. ERROR PATH TESTING - Test error handling (80% of bugs)
     // ========================================================================
+
+    fn failing_builder() -> TestDataBuilder {
+        TestDataBuilder::new()
+            .with_var("k", "v")
+            .with_validation(|_| Err(BuilderError::BuildFailure { detail: "rejected".to_string() }))
+    }
+
+    test!(test_try_build_formats_return_typed_error_on_validation_failure, {
+        assert!(matches!(
+            failing_builder().try_build_json(),
+            Err(BuilderError::BuildFailure { .. })
+        ));
+        assert!(matches!(
+            failing_builder().try_build_yaml(),
+            Err(BuilderError::BuildFailure { .. })
+        ));
+        assert!(matches!(
+            failing_builder().try_build_toml(),
+            Err(BuilderError::BuildFailure { .. })
+        ));
+    });
+
+    test!(test_try_build_formats_succeed_on_valid_data, {
+        let json = TestDataBuilder::new().with_var("k", "v").try_build_json();
+        assert!(matches!(json, Ok(ref v) if v["k"] == "v"));
+        let yaml = TestDataBuilder::new().with_var("k", "v").try_build_yaml();
+        assert!(matches!(yaml, Ok(ref s) if s.contains("k: v")));
+        let toml = TestDataBuilder::new().with_var("k", "v").try_build_toml();
+        assert!(matches!(toml, Ok(ref s) if s.contains("k = \"v\"")));
+    });
+
+    #[test]
+    #[should_panic(expected = "Validation failed")]
+    fn test_build_json_still_panics_on_validation_failure() {
+        let _ = failing_builder().build_json();
+    }
 
     test!(test_test_data_builder_build_json_empty, {
         // Arrange: Create empty builder
