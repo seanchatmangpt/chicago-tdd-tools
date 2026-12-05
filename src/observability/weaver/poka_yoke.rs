@@ -22,8 +22,9 @@
 //! use chicago_tdd_tools::observability::weaver::poka_yoke::*;
 //! use std::path::Path;
 //!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Valid registry path creation
-//! let path = ValidRegistryPath::new("registry").expect("Valid path");
+//! let path = ValidRegistryPath::new("registry").ok_or("Valid path")?;
 //! assert_eq!(path.as_path(), Path::new("registry"));
 //!
 //! // Invalid: Empty path
@@ -31,12 +32,14 @@
 //! assert!(path.is_none()); // Type prevents invalid path
 //!
 //! // Valid registry version
-//! let version = RegistryVersion::new("v1.25.0").expect("Valid version");
+//! let version = RegistryVersion::new("v1.25.0").ok_or("Valid version")?;
 //! assert_eq!(version.as_str(), "v1.25.0");
 //!
 //! // Invalid: Empty version
 //! let version = RegistryVersion::new("");
 //! assert!(version.is_none()); // Type prevents invalid version
+//! # Ok(())
+//! # }
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -373,6 +376,43 @@ mod tests {
         } else {
             panic!("Failed to create temp directory");
         }
+    }
+
+    #[test]
+    fn test_registry_state_validate_fails_when_dir_removed() {
+        // Negative: path valid at construction, gone at validation time.
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().to_path_buf();
+        let state = RegistryState::new(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(matches!(
+            state.validate(),
+            Err(crate::observability::weaver::types::WeaverError::Registry(_))
+        ));
+    }
+
+    #[test]
+    fn test_registry_state_validation_failed_propagates_and_hides_path() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = ValidRegistryPath::new(temp_dir.path()).unwrap();
+        let state = RegistryState::ValidationFailed(path, "boom".to_string());
+        assert!(!state.is_validated());
+        assert!(state.validated_path().is_none());
+        match state.validate() {
+            Err(crate::observability::weaver::types::WeaverError::Registry(msg)) => {
+                assert_eq!(msg, "boom");
+            }
+            other => panic!("expected Registry(boom), got is_ok={}", other.is_ok()),
+        }
+    }
+
+    #[test]
+    fn test_registry_state_validated_is_idempotent() {
+        let temp_dir = TempDir::new().unwrap();
+        let state = RegistryState::new(temp_dir.path()).unwrap().validate().unwrap();
+        let again = state.clone().validate().unwrap();
+        assert_eq!(state, again);
+        assert!(again.is_validated());
     }
 
     #[test]

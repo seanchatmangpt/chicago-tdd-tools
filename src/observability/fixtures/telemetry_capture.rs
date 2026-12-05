@@ -109,6 +109,7 @@ impl TelemetryCapture {
         for tracer in tracers.iter() {
             tracer.force_flush()?;
         }
+        drop(tracers);
 
         Ok(())
     }

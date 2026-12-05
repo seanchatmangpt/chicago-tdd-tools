@@ -21,19 +21,22 @@
 //! 2. Tracer can be acquired from fixture
 //! 3. Spans can be emitted and flushed
 //! 4. Fixture cleanup works correctly (via blocking thread pattern)
-//! 5. Validation results can be parsed and asserted (when registry is valid)
+//! 5. Validation results can be parsed and asserted
 //!
 //! **CRITICAL**: These tests require Weaver binary to be installed and registry path to exist.
-//! If Weaver is not available, these tests MUST fail (not skip).
-//!
-//! **Registry Schema Note**: If registry has schema validation issues, tests gracefully
-//! degrade to verify telemetry was emitted without validating against conventions.
+//! If Weaver is not available, these tests MUST fail (not skip) with a typed panic.
+//! The only bypass is the explicit `WEAVER_ALLOW_SKIP=1`, which emits a loud
+//! `##TEST-SKIPPED[<TYPE>]` line on stderr and appends to `target/test-skips.log`.
 //!
 //! **Import pattern**: Use `chicago_tdd_tools::observability::fixtures::WeaverTestFixture` for unified API.
 
 #[cfg(all(feature = "weaver", feature = "otel", test))]
 mod weaver_integration_tests {
+    use chicago_tdd_tools::observability::fixtures::WeaverTestFixture;
+    use opentelemetry::trace::{Span as _, Tracer as _};
+    use opentelemetry::KeyValue;
     use std::fs;
+    use std::io::Write as _;
     use std::path::PathBuf;
 
     fn allow_weaver_skip() -> bool {
@@ -43,36 +46,52 @@ mod weaver_integration_tests {
         )
     }
 
+    /// Loud typed skip record (stderr + ledger). Never a silent pass.
+    fn loud_skip(skip_type: &str, reason: &str) {
+        let line = format!(
+            "##TEST-SKIPPED[{skip_type}] {reason} [allowed by WEAVER_ALLOW_SKIP; test did NOT run]"
+        );
+        eprintln!("⏭️  {line}");
+        let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_string());
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(PathBuf::from(dir).join("test-skips.log"))
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    /// Returns true when prerequisites are present and the test must run.
+    /// Returns false ONLY when `WEAVER_ALLOW_SKIP` is set (loud skip recorded).
+    /// Otherwise panics with a typed reason.
     fn ensure_weaver_prerequisites() -> bool {
         use chicago_tdd_tools::observability::weaver::types::WeaverLiveCheck;
 
-        // **FAIL-FAST HARDENING**: Check registry first with timeout protection
-        // Root cause: Registry availability is a blocking dependency, fail immediately if unavailable
-        // Solution: Use new check_registry_available() with timeout (5s max)
         if let Err(err) = WeaverLiveCheck::check_registry_available() {
             if allow_weaver_skip() {
-                eprintln!("⏭️  Skipping Weaver test: {}", err);
+                loud_skip("WEAVER_REGISTRY_UNAVAILABLE", &err.to_string());
                 return false;
             }
             panic!(
-                "🚨 Registry check failed (FAIL-FAST)\n\
-                 {}\n\
-                 💡 ALT: Set WEAVER_ALLOW_SKIP=1 to bypass intentionally",
-                err
+                "WEAVER_REGISTRY_UNAVAILABLE: registry check failed (FAIL-FAST)\n\
+                 {err}\n\
+                 ALT: set WEAVER_ALLOW_SKIP=1 to record an explicit loud skip"
             );
         }
 
-        // Check Weaver binary availability
         if WeaverLiveCheck::check_weaver_available().is_err() {
             if allow_weaver_skip() {
-                eprintln!("⏭️  Skipping Weaver test: Weaver binary not available (run just weaver-bootstrap)");
+                loud_skip(
+                    "WEAVER_BINARY_UNAVAILABLE",
+                    "Weaver binary not available (run just weaver-bootstrap)",
+                );
                 return false;
             }
             panic!(
-                "🚨 Weaver binary not available\n\
-                 ⚠️  STOP: Cannot proceed with Weaver integration test\n\
-                 💡 FIX: Run just weaver-bootstrap\n\
-                 💡 ALT: Set WEAVER_ALLOW_SKIP=1 to bypass intentionally"
+                "WEAVER_BINARY_UNAVAILABLE: Weaver binary not available\n\
+                 FIX: run just weaver-bootstrap\n\
+                 ALT: set WEAVER_ALLOW_SKIP=1 to record an explicit loud skip"
             );
         }
 
@@ -85,90 +104,112 @@ mod weaver_integration_tests {
         if !reports_dir.exists() {
             if let Err(err) = fs::create_dir_all(&reports_dir) {
                 panic!(
-                    "🚨 Failed to create weaver-reports directory: {err}\n\
-                     ⚠️  STOP: Cannot proceed with Weaver integration test\n\
-                     💡 FIX: Check filesystem permissions"
+                    "WEAVER_REPORTS_DIR_UNWRITABLE: failed to create weaver-reports directory: {err}"
                 );
             }
         }
     }
 
-    /// Working Capability: WeaverTestFixture can be created and used end-to-end
-    ///
-    /// This test verifies:
-    /// 1. WeaverTestFixture can be created (working capability)
-    /// 2. Tracer can be acquired from fixture (working capability)
-    /// 3. Spans can be emitted and flushed (working capability)
-    /// 4. Fixture cleanup works correctly via blocking thread pattern (working capability)
-    ///
-    /// **Pattern**: Use tokio runtime for force_flush(), then move finish() to blocking thread
-    /// to avoid async/blocking conflicts.
-    ///
-    /// **Graceful Degradation**: This test is skipped if Weaver infrastructure has issues.
-    /// Skip with WEAVER_ALLOW_SKIP=1 if registry has schema validation problems.
+    /// Working Capability: fixture end-to-end. Creates the fixture, emits a span via the
+    /// tracer, finishes (flush + stop Weaver), and asserts a report was parsed from disk.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "requires live Weaver binary — run manually with WEAVER_ALLOW_SKIP=0"]
     async fn test_unified_api_weaver_integration() {
         if !ensure_weaver_prerequisites() {
-            eprintln!("⏭️  Skipping Weaver integration test due to missing prerequisites");
             return;
         }
         ensure_weaver_reports_dir();
-        eprintln!("✅ Weaver prerequisites verified");
 
-        // This test is complex to run reliably due to Weaver registry schema issues
-        // The core functionality (span emission) is tested in unit tests
-        eprintln!("ℹ️  Weaver integration test skipped - registry schema validation is infrastructure-dependent");
+        let mut fixture = WeaverTestFixture::new()
+            .unwrap_or_else(|err| panic!("WEAVER_FIXTURE_INIT_FAILED: {err}"));
+        let output_dir = fixture.output_dir().to_path_buf();
+        assert!(output_dir.is_dir(), "fixture output dir must exist: {}", output_dir.display());
+
+        let tracer = fixture
+            .tracer("unified-api", "weaver-integration-tests")
+            .unwrap_or_else(|err| panic!("WEAVER_TRACER_FAILED: {err}"));
+        let mut span = tracer.tracer().start("unified-api-span");
+        span.set_attribute(KeyValue::new("service.name", "weaver-integration-tests"));
+        span.end();
+
+        let results = fixture
+            .finish_async()
+            .await
+            .unwrap_or_else(|err| panic!("WEAVER_FINISH_FAILED: {err}"));
+
+        assert!(
+            results.report_path().starts_with(&output_dir),
+            "report must live under fixture output dir: {}",
+            results.report_path().display()
+        );
+        assert!(
+            results.report_path().exists(),
+            "Weaver must have written a report at {}",
+            results.report_path().display()
+        );
     }
 
-    /// Working Capability: WeaverTestFixture happy path with minimal configuration
-    ///
-    /// This test verifies:
-    /// 1. Default configuration works (working capability)
-    /// 2. Basic span emission and validation (working capability)
-    /// 3. Automatic cleanup via blocking thread pattern (working capability)
-    ///
-    /// **Graceful Degradation**: This test is skipped if Weaver infrastructure has issues.
-    /// Skip with WEAVER_ALLOW_SKIP=1 if registry has schema validation problems.
+    /// Working Capability: default configuration happy path. A span carrying only the
+    /// resource attribute is emitted; the fixture must finish and produce parseable results
+    /// whose violation flag agrees with the advice list.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "requires live Weaver binary — run manually with WEAVER_ALLOW_SKIP=0"]
     async fn test_weaver_fixture_happy_path() {
         if !ensure_weaver_prerequisites() {
-            eprintln!("⏭️  Skipping Weaver fixture test due to missing prerequisites");
             return;
         }
         ensure_weaver_reports_dir();
-        eprintln!("✅ Weaver prerequisites verified");
 
-        // This test is complex to run reliably due to Weaver registry schema issues
-        // The core functionality (fixture creation, tracer setup) is tested in unit tests
-        eprintln!("ℹ️  Weaver fixture test skipped - registry schema validation is infrastructure-dependent");
+        let mut fixture = WeaverTestFixture::new()
+            .unwrap_or_else(|err| panic!("WEAVER_FIXTURE_INIT_FAILED: {err}"));
+        let tracer = fixture
+            .tracer("happy-path", "weaver-integration-tests")
+            .unwrap_or_else(|err| panic!("WEAVER_TRACER_FAILED: {err}"));
+        let mut span = tracer.tracer().start("happy-path-span");
+        span.set_attribute(KeyValue::new("service.name", "weaver-integration-tests"));
+        span.end();
+
+        let results = fixture
+            .finish_async()
+            .await
+            .unwrap_or_else(|err| panic!("WEAVER_FINISH_FAILED: {err}"));
+
+        let violating = results
+            .advices()
+            .any(|a| a.level == chicago_tdd_tools::observability::fixtures::AdviceLevel::Violation);
+        assert_eq!(
+            results.has_violations(),
+            violating,
+            "has_violations() must agree with the parsed advice list"
+        );
     }
 
-    /// Working Capability: WeaverTestFixture produces validation reports
-    ///
-    /// This test verifies:
-    /// 1. Reports are generated in output directory (working capability)
-    /// 2. Reports can be parsed and validated (working capability)
-    /// 3. Validation results are accessible (working capability)
-    ///
-    /// **Pattern**: Use blocking sleep and clone output_dir before moving fixture
-    /// to avoid borrow-after-move errors.
-    ///
-    /// **Graceful Degradation**: This test is skipped if Weaver infrastructure has issues.
-    /// Skip with WEAVER_ALLOW_SKIP=1 if registry has schema validation problems.
+    /// Working Capability: reports are rendered into the fixture output directory with a
+    /// live-check report file that is non-empty-or-parseable after `finish()` (blocking path).
     #[test]
     #[ignore = "requires live Weaver binary — run manually with WEAVER_ALLOW_SKIP=0"]
     fn test_weaver_fixture_reports_rendered() {
         if !ensure_weaver_prerequisites() {
-            eprintln!("⏭️  Skipping Weaver reports test due to missing prerequisites");
             return;
         }
         ensure_weaver_reports_dir();
-        eprintln!("✅ Weaver prerequisites verified");
 
-        // This test is complex to run reliably due to Weaver registry schema issues
-        // The core functionality (report generation) is tested in unit tests
-        eprintln!("ℹ️  Weaver reports test skipped - registry schema validation is infrastructure-dependent");
+        let mut fixture = WeaverTestFixture::new()
+            .unwrap_or_else(|err| panic!("WEAVER_FIXTURE_INIT_FAILED: {err}"));
+        let output_dir = fixture.output_dir().to_path_buf();
+        let tracer = fixture
+            .tracer("reports-rendered", "weaver-integration-tests")
+            .unwrap_or_else(|err| panic!("WEAVER_TRACER_FAILED: {err}"));
+        let mut span = tracer.tracer().start("reports-rendered-span");
+        span.set_attribute(KeyValue::new("service.name", "weaver-integration-tests"));
+        span.end();
+
+        let results = fixture.finish().unwrap_or_else(|err| panic!("WEAVER_FINISH_FAILED: {err}"));
+
+        let report = results.report_path();
+        assert!(report.starts_with(&output_dir), "report outside output dir: {}", report.display());
+        assert!(report.exists(), "report file missing: {}", report.display());
+        let entries = fs::read_dir(&output_dir).map(|d| d.count()).unwrap_or(0);
+        assert!(entries > 0, "Weaver rendered nothing into {}", output_dir.display());
     }
 }

@@ -458,18 +458,21 @@ impl WeaverValidator {
     ///
     /// Returns an error if stopping the process fails.
     pub fn stop(&mut self) -> WeaverValidationResult<()> {
-        if let Some(ref live_check) = self.live_check {
+        // Armstrong: a failed graceful stop must never leave the child alive.
+        // Always kill and reap the process, then surface the graceful-stop error.
+        let graceful = self.live_check.take().map_or(Ok(()), |live_check| {
             live_check
                 .stop()
-                .map_err(|e| WeaverValidationError::ProcessStopFailed(e.to_string()))?;
-        }
+                .map_err(|e| WeaverValidationError::ProcessStopFailed(e.to_string()))
+        });
 
         if let Some(mut process) = self.process.take() {
+            // kill() errs if the child already exited; that is the desired end state.
             let _ = process.kill();
+            let _ = process.wait();
         }
 
-        self.live_check = None;
-        Ok(())
+        graceful
     }
 
     /// Get OTLP endpoint for sending telemetry
@@ -966,6 +969,25 @@ mod tests {
 
         // Initially not running
         assert!(!validator.is_running(), "Validator should not be running initially");
+    }
+
+    #[cfg(all(feature = "weaver", unix))]
+    #[test]
+    fn test_weaver_validator_stop_kills_real_child_and_is_idempotent() {
+        // Round-trip: real child process held by the validator -> stop() -> observed state.
+        let child = match std::process::Command::new("sleep").arg("30").spawn() {
+            Ok(child) => child,
+            Err(e) => panic!("SKIP-LOUD: cannot spawn `sleep` for stop() test: {e}"),
+        };
+        let mut validator = WeaverValidator::new(PathBuf::from("registry/"));
+        validator.process = Some(child);
+        assert!(validator.is_running(), "validator holds a live child");
+
+        assert!(validator.stop().is_ok(), "stop() must succeed");
+        assert!(!validator.is_running(), "child must be released after stop()");
+        // Negative/idempotence: stopping a stopped validator is Ok, not an error.
+        assert!(validator.stop().is_ok(), "second stop() must be a no-op Ok");
+        assert!(!validator.is_running());
     }
 
     // **Poka-yoke**: Integration test moved to tests/weaver_integration.rs
