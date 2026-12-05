@@ -56,8 +56,8 @@ pub fn theorems() -> Vec<TheoremMetadata> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
     use proptest::prelude::*;
+    use std::time::Instant;
 
     // Test domain types
     struct TestFixture {

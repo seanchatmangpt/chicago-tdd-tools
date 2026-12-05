@@ -9,7 +9,6 @@
 //! - Theorem 3.6: YAWL Pattern 5: Simple Merge
 
 use crate::{TestResultType, TheoremMetadata};
-use chicago_tdd_tools::operator_registry::global_registry;
 
 /// Get the complete list of theorems for Chapter 3
 pub fn theorems() -> Vec<TheoremMetadata> {
@@ -61,8 +60,7 @@ pub fn theorems() -> Vec<TheoremMetadata> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use chicago_tdd_tools::operator_registry::GuardType;
+    use chicago_tdd_tools::operator_registry::{global_registry, GuardType};
     use proptest::prelude::*;
 
     /// Theorem 3.1: Knowledge Hook Atomicity
@@ -117,7 +115,10 @@ mod tests {
 
         assert!(op.properties.deterministic, "Synchronization must be deterministic");
         assert!(op.properties.bounded, "Synchronization must be bounded");
-        assert!(op.requires_guard(GuardType::Causality), "Synchronization requires Causality guard");
+        assert!(
+            op.requires_guard(GuardType::Causality),
+            "Synchronization requires Causality guard"
+        );
     }
 
     /// Theorem 3.5: YAWL Pattern 4: Exclusive Choice
@@ -126,7 +127,9 @@ mod tests {
     #[test]
     fn test_yawl_pattern_4_exclusive_choice() {
         let registry = global_registry();
-        let op = registry.get_operator("exclusive_choice_op").expect("Exclusive Choice not found");
+        let op = registry
+            .get_operator("exclusive_choice_op")
+            .expect("Exclusive Choice not found");
 
         assert!(op.properties.deterministic, "Exclusive Choice must be deterministic");
         assert!(op.properties.bounded, "Exclusive Choice must be bounded");

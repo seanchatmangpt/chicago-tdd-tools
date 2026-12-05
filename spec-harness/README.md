@@ -4,18 +4,17 @@ A spec harness implementing **Phase 1 of the Swarm Plan** for the Chatman Equati
 
 ## 🎯 Purpose
 
-The spec harness validates that chicago-tdd-tools correctly implements the Chatman Equation as documented in the LaTeX specification (`docs/latex/`). Every theorem in the specification has a corresponding executable test.
+The spec harness maps registered theorems to executable tests for the Chatman Equation as documented in the LaTeX specification (`docs/latex/`). The registry holds 17 entries; the LaTeX has 6 theorem environments (audit finding, UNVERIFIED by re-count), so registry coverage is not LaTeX coverage.
 
 ## 📊 Current Status
 
-**Phase 1: Spec Harness & Literate Verification** ✅ **COMPLETE**
+Standing: UNVERIFIED (counts below are from source reading, not a test run)
 
 ```
-Theorems in LaTeX:     17
-Tests Implemented:     18
-Tests Passing:         18 (100%)
-Compliance:            ✅ Full Compliance
-Test Coverage:         100% (all theorems covered)
+Registry entries:      17 (ch2: 6, ch3: 6, ch7: 5)
+LaTeX theorem envs:    6 (audit finding)
+YAWL patterns tested:  1-5 of the framework's 43
+Snapshot tests:        none
 ```
 
 ## 📁 Structure
@@ -93,22 +92,18 @@ See `THEOREM_MAPPING.md` for the complete mapping between LaTeX theorems and Rus
 
 ### SpecConformanceReceipt
 
-Cryptographically signed proof of spec compliance:
+Receipt built from real `cargo test` output (SHA-256 merkle root, not signed):
 
-```json
-{
-  "receipt_id": "uuid",
-  "spec_version": "ChatmanEquation-1.0",
-  "git_commit_hash": "abc123...",
-  "framework_version": "1.3.0",
-  "harness_version": "1.0.0",
-  "theorem_count": 17,
-  "passed_count": 17,
-  "failed_count": 0,
-  "overall_status": "FullCompliance",
-  "merkle_root": "sha256..."
-}
+```bash
+cargo test --manifest-path spec-harness/Cargo.toml --lib 2>&1 \
+  | cargo run --manifest-path spec-harness/Cargo.toml --bin generate_receipt
 ```
+
+`generate_receipt` refuses on empty stdin or when a registered theorem has no
+`ok`/`FAILED` line, and exits nonzero if any theorem failed. Fields:
+`spec_version`, `spec_git_hash`, `timestamp`, `test_suite_version`,
+`total_theorems`, `theorems_tested`, `pass_count`, `fail_count`, `coverage`,
+`merkle_root`.
 
 ### TheoremRegistry
 
@@ -121,12 +116,9 @@ println!("Total theorems: {}", registry.total_theorems());  // 17
 
 ## 🔧 Key Features
 
-✅ **100% Theorem Coverage** - Every theorem in the LaTeX spec has a test
-✅ **Deterministic Tests** - All tests are pure, reproducible, and deterministic
-✅ **Type-Safe** - Validates compile-time type guarantees
-✅ **Cryptographic Proofs** - Merkle root ensures receipt integrity
-✅ **Framework Integration** - Tests actual chicago-tdd-tools behavior
-✅ **Documentation** - Each test is fully documented and cross-referenced
+- **Registry coverage** - every registry entry has a test (not every LaTeX theorem)
+- **Test-derived receipts** - pass/fail comes from libtest output, never hardcoded
+- **Merkle root** - a failing theorem changes the root (unit-tested)
 
 ## 📚 Documentation
 
@@ -174,11 +166,9 @@ No unbounded loops, no external I/O, no undefined waits
 
 | Metric | Value | Target |
 |--------|-------|--------|
-| Tests Passing | 18/18 | 100% ✅ |
-| Theorem Coverage | 17/17 | 100% ✅ |
-| Test Execution Time | <50ms | <1s ✅ |
-| Receipt Integrity | Verified | ✅ |
-| Code Quality | No warnings | ✅ |
+| Registry entries with a test | 17/17 (source reading) | - |
+| LaTeX theorem environments | 6 (audit finding) | - |
+| Test run result | UNVERIFIED | - |
 
 ## 🔄 Testing Loop
 
@@ -186,7 +176,7 @@ No unbounded loops, no external I/O, no undefined waits
 2. **Test Implementation** - Corresponding test in Rust
 3. **Test Execution** - Run with `cargo test`
 4. **Receipt Generation** - Cryptographic proof of compliance
-5. **CI Gate** - Verify 100% coverage before deploy
+5. **CI Gate** - Refuse when a registered theorem lacks a passing result
 
 ## 🚧 Next Steps
 
@@ -255,4 +245,4 @@ MIT - Same as chicago-tdd-tools
 **Phase 1 Completion**: November 16, 2025
 **Harness Version**: 1.0.0
 **Spec Version**: ChatmanEquation-1.0
-**Status**: ✅ All 17 theorems validated, 100% test coverage
+**Status**: UNVERIFIED (17 registry entries; run the tests to establish pass counts)

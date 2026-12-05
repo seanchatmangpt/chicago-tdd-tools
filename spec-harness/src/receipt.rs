@@ -60,10 +60,7 @@ impl SpecConformanceReceipt {
         total_theorems: u32,
         results: Vec<TheoremResult>,
     ) -> Self {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
 
         let theorems_tested = results.len() as u32;
         let pass_count = results.iter().filter(|r| r.passed).count() as u32;
@@ -105,6 +102,11 @@ impl SpecConformanceReceipt {
         hex::encode(result)
     }
 
+    /// Merkle root over `results` (exposed so callers can compare roots).
+    pub fn merkle_root_of(results: &[TheoremResult]) -> String {
+        Self::compute_merkle_root(results)
+    }
+
     /// Serialize receipt to JSON
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
@@ -116,21 +118,101 @@ impl SpecConformanceReceipt {
     }
 }
 
+/// Outcome of one test line from `cargo test` output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestOutcome {
+    Ok,
+    Failed,
+}
+
+/// Find the outcome of the test whose registered path is `test_path`
+/// (e.g. `chapter02::test_determinism`) in libtest output.
+///
+/// libtest prints `test chapter02::tests::test_determinism ... ok`; the
+/// registered path omits the inner `tests` module, so a line matches when it
+/// starts with the chapter prefix and ends the path with the test fn name.
+/// Returns the matching line and its outcome, or `None` if the test never ran
+/// (or ran as `ignored`) so the caller can refuse.
+///
+/// ```
+/// use chatman_spec_harness::receipt::{find_outcome, TestOutcome};
+/// let out = "test chapter02::tests::test_determinism ... ok\n";
+/// let (_, o) = find_outcome(out, "chapter02::test_determinism").unwrap();
+/// assert_eq!(o, TestOutcome::Ok);
+/// assert!(find_outcome(out, "chapter02::test_idempotence").is_none());
+/// ```
+pub fn find_outcome<'a>(output: &'a str, test_path: &str) -> Option<(&'a str, TestOutcome)> {
+    let (chapter, name) = test_path.split_once("::")?;
+    let prefix = format!("test {chapter}::");
+    let suffix = format!("::{name} ... ");
+    for line in output.lines() {
+        let line = line.trim_end();
+        if !line.starts_with(&prefix) {
+            continue;
+        }
+        let Some(pos) = line.find(&suffix) else { continue };
+        let verdict = &line[pos + suffix.len()..];
+        if verdict == "ok" {
+            return Some((line, TestOutcome::Ok));
+        }
+        if verdict == "FAILED" {
+            return Some((line, TestOutcome::Failed));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn result(id: &str, passed: bool) -> TheoremResult {
+        TheoremResult {
+            id: id.to_string(),
+            name: id.to_string(),
+            passed,
+            input_hash: "in".to_string(),
+            output_hash: "out".to_string(),
+        }
+    }
+
+    #[test]
+    fn failing_theorem_changes_merkle_root() {
+        let all_pass = vec![result("Thm-2.1", true), result("Thm-2.2", true)];
+        let one_fail = vec![result("Thm-2.1", true), result("Thm-2.2", false)];
+
+        let pass_receipt =
+            SpecConformanceReceipt::new("v".into(), "g".into(), "1".into(), 2, all_pass.clone());
+        let fail_receipt =
+            SpecConformanceReceipt::new("v".into(), "g".into(), "1".into(), 2, one_fail);
+
+        assert_ne!(pass_receipt.merkle_root, fail_receipt.merkle_root);
+        assert_eq!(fail_receipt.fail_count, 1);
+        assert_eq!(fail_receipt.pass_count, 1);
+        assert_eq!(pass_receipt.merkle_root, SpecConformanceReceipt::merkle_root_of(&all_pass));
+    }
+
+    #[test]
+    fn find_outcome_reads_ok_failed_and_missing() {
+        let out = "test chapter03::tests::test_a ... ok\n\
+                   test chapter03::tests::test_b ... FAILED\n\
+                   test chapter03::tests::test_c ... ignored\n";
+        assert_eq!(find_outcome(out, "chapter03::test_a").map(|r| r.1), Some(TestOutcome::Ok));
+        assert_eq!(find_outcome(out, "chapter03::test_b").map(|r| r.1), Some(TestOutcome::Failed));
+        assert!(find_outcome(out, "chapter03::test_c").is_none());
+        assert!(find_outcome(out, "chapter03::test_d").is_none());
+        assert!(find_outcome(out, "chapter02::test_a").is_none());
+    }
+
     #[test]
     fn test_receipt_generation() {
-        let results = vec![
-            TheoremResult {
-                id: "Thm-2.1".to_string(),
-                name: "Determinism".to_string(),
-                passed: true,
-                input_hash: "abc".to_string(),
-                output_hash: "def".to_string(),
-            },
-        ];
+        let results = vec![TheoremResult {
+            id: "Thm-2.1".to_string(),
+            name: "Determinism".to_string(),
+            passed: true,
+            input_hash: "abc".to_string(),
+            output_hash: "def".to_string(),
+        }];
 
         let receipt = SpecConformanceReceipt::new(
             "ChatmanEquation-1.0".to_string(),

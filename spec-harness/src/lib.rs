@@ -10,28 +10,31 @@
 //!
 //! Each chapter in the LaTeX spec maps to a test module:
 //! - `chapter02`: Core Chatman Equation properties (Determinism, Idempotence)
-//! - `chapter03`: Knowledge hooks and workflow patterns (43 YAWL patterns)
+//! - `chapter03`: Knowledge hooks and workflow patterns (YAWL patterns 1-5
+//!   only are tested; the framework's 43 patterns are not covered here)
 //! - `chapter07`: Chatman Equation realization via type system
 //!
 //! Each module contains:
-//! - Theorem definitions (matching LaTeX theorem numbers)
-//! - Property-based tests proving each theorem
-//! - Snapshot tests for reproducibility
-//! - Receipt generation with merkle proof
+//! - Theorem metadata (registry entries; 17 total across the three modules,
+//!   which is NOT the count of LaTeX theorem environments, reported as 6)
+//! - Unit tests per registry entry (chapter03 also has one proptest)
+//! - No snapshot tests
 //!
 //! ## Spec Conformance Receipts
 //!
-//! Every test run generates a `SpecConformanceReceipt` containing:
-//! - Spec version (from LaTeX document)
-//! - Git commit hash (from CI environment)
-//! - Test suite version (Rust crate version)
-//! - Per-theorem pass/fail status
-//! - Merkle root of all theorems (for integrity verification)
+//! `bin/generate_receipt` builds a `SpecConformanceReceipt` from piped
+//! `cargo test` output (it refuses on empty input or a missing theorem result):
+//! - Spec version, git commit hash, test suite version
+//! - Per-theorem pass/fail derived from the libtest result line
+//! - Merkle root over results (a failing theorem changes the root)
+//!
+//! Registry coverage is registry entries run / registry entries, not coverage
+//! of the LaTeX spec.
 //!
 //! Example usage:
-//! ```ignore
-//! cargo make spec              # Run all spec harness tests + generate receipt
-//! cargo make spec-check        # Verify 100% theorem coverage (CI gate)
+//! ```text
+//! cargo test --manifest-path spec-harness/Cargo.toml --lib 2>&1 \
+//!   | cargo run --manifest-path spec-harness/Cargo.toml --bin generate_receipt
 //! ```
 
 use serde::{Deserialize, Serialize};
