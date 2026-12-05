@@ -26,9 +26,12 @@
 //!
 //! ## Panic == trap == fail-closed
 //!
-//! The parent crate builds without unwinding on wasm32 (`panic = "abort"`
-//! profile); a Rust panic becomes a wasm trap. temprun treats a trap as a
-//! conformance failure of the session — fail-closed, never fail-open. No
+//! The workspace root `Cargo.toml` declares no `[profile.*]` panic setting,
+//! so in-workspace builds keep the default `panic = "unwind"` (the NATO SEU
+//! courts in `src/nato/seu.rs` need `catch_unwind`). A guest panic still
+//! surfaces as a wasm trap at the ABI boundary; temprun treats a trap as a
+//! conformance failure of the session — fail-closed, never fail-open. A
+//! standalone build may opt into `panic = "abort"`. No
 //! guest code path catches panics to convert them into "success" values.
 //!
 //! ## ABI buffer memory layout

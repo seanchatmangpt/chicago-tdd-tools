@@ -1,6 +1,6 @@
 [package]
 name = "ctt-wasm-guest"
-version = "26.11.17"
+version = "26.11.30"
 edition = "2021"
 publish = false
 description = "WASM guest cdylib: re-exports the chicago-tdd-tools conformance guest ABI for temprun-hosted execution"
@@ -19,6 +19,11 @@ chicago-tdd-tools = { path = "../..", default-features = false, features = [
   "ledger",
   "logging",
 ] }
+
+# Test-only: the zero-import census (tests/zero_import.rs) uses nato::guest_audit.
+# dev-dependencies never reach the cdylib artifact.
+[dev-dependencies]
+chicago-tdd-tools = { path = "../..", default-features = false, features = ["nato"] }
 
 # Zero-import law: no wasm32 target dependencies. The parent crate's `uuid`
 # usage (src/swarm/coordinator.rs, src/observability/ocel/collector.rs) is
@@ -40,8 +45,8 @@ chicago-tdd-tools = { path = "../..", default-features = false, features = [
 #
 # NOTE: profile.release in a non-root workspace member is ignored by cargo
 # (profiles are root-only). Formerly kept (deleted as inert in the W11 audit) to mirror pn_kernel's manifest intent.
-# panic = "abort" is NOT carried to the workspace root [profile.release]
-# deliberately: the NATO SEU courts (src/nato/seu.rs) depend on
+# panic = "abort" is NOT set in the workspace root (which declares no panic
+# profile setting, so the default unwind applies) deliberately: the NATO SEU courts (src/nato/seu.rs) depend on
 # catch_unwind to score SDC, and abort would disable unwinding
 # workspace-wide. In-workspace guest builds therefore keep unwind (a guest
 # panic still traps at the wasm boundary); abort applies only to a

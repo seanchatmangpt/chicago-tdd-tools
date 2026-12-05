@@ -98,8 +98,8 @@ impl MutationTester {
             MutationOperator::NumericDelta(key, offset) => {
                 // Apply numeric delta (add/subtract from numeric value)
                 if let Some(val) = mutated.get_mut(&key) {
-                    if let Ok(num) = val.parse::<i32>() {
-                        *val = (num + offset).to_string();
+                    if let Some(sum) = val.parse::<i32>().ok().and_then(|n| n.checked_add(offset)) {
+                        *val = sum.to_string();
                     }
                     // If not a valid number, no change
                 }
@@ -127,6 +127,7 @@ impl MutationTester {
     }
 
     /// Test if mutation is caught by tests
+    #[allow(clippy::needless_pass_by_ref_mut)] // Preserve API compatibility
     pub fn test_mutation_detection<F>(&mut self, test_fn: F) -> bool
     where
         F: Fn(&HashMap<String, String>) -> bool,
@@ -139,7 +140,8 @@ impl MutationTester {
         // Apply each mutation and test
         let mutations = self.mutations.clone();
         for mutation in mutations {
-            let mutated = self.apply_mutation(mutation);
+            // Re-evaluate without re-recording: replay must not grow `self.mutations`.
+            let mutated = self.mutate_data(&self.original.clone(), mutation);
             if test_fn(&mutated) {
                 // Mutation not detected - test quality issue
                 return false;
@@ -660,6 +662,32 @@ mod tests {
     fn test_mutation_score_calculate_partial() {
         let score = MutationScore::calculate(5, 10);
         assert_eq!(score.score(), 50.0, "Partial score should be 50%");
+    }
+
+    #[test]
+    fn test_numeric_delta_overflow_leaves_value_unchanged() {
+        let mut data = HashMap::new();
+        data.insert("n".to_string(), i32::MAX.to_string());
+        let mut tester = MutationTester::new(data);
+        let mutated = tester.apply_mutation(MutationOperator::NumericDelta("n".to_string(), 1));
+        assert_eq!(mutated.get("n").map(String::as_str), Some("2147483647"));
+        // Non-overflowing delta on the same tester still fires.
+        let ok = tester.apply_mutation(MutationOperator::NumericDelta("n".to_string(), -1));
+        assert_eq!(ok.get("n").map(String::as_str), Some("2147483646"));
+    }
+
+    #[test]
+    fn test_detection_replay_does_not_grow_recorded_mutations() {
+        let mut data = HashMap::new();
+        data.insert("k".to_string(), "v".to_string());
+        let mut tester = MutationTester::new(data);
+        tester.apply_mutation(MutationOperator::RemoveKey("k".to_string()));
+        let detect = |d: &HashMap<String, String>| d.contains_key("k");
+        assert!(tester.test_mutation_detection(detect));
+        assert!(tester.test_mutation_detection(detect));
+        assert_eq!(tester.mutations.len(), 1, "replay must not re-record mutations");
+        // Negative: a test that ignores the data cannot detect the mutation.
+        assert!(!tester.test_mutation_detection(|_| true));
     }
 
     #[test]

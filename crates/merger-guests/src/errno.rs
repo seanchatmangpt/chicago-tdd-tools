@@ -21,7 +21,9 @@ pub const OK: i32 = 0;
 pub const ERR_NULL_PTR: i32 = 1;
 /// buffer does not start with the expected magic (`MGI1` here, `CTTG` for ctt).
 pub const ERR_BAD_MAGIC: i32 = 2;
-/// wire version byte is not 1.
+/// wire version byte is not 1. Reserved for ctt-table compatibility only:
+/// the MGI1 header has no version field, so no merger-guest code path returns
+/// this value (pinned numerically; do not reassign).
 pub const ERR_BAD_VERSION: i32 = 3;
 /// buffer shorter than its declared layout requires.
 pub const ERR_TRUNCATED: i32 = 4;

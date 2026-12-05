@@ -1,6 +1,6 @@
 [package]
 name = "merger-guests"
-version = "26.11.17"
+version = "26.11.30"
 edition = "2021"
 publish = false
 description = "WASM guest cdylib: merger-matrix leaf kernels behind the uniform mgi_* stateless ABI"

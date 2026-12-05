@@ -20,8 +20,13 @@
 //!
 //! The built module MUST have an empty import section. The leaf kernels are
 //! pure computation over caller-provided linear memory: no wasm imports, no
-//! host functions, no `wasm-bindgen`. Leaf modules use `core`+`alloc` only
-//! (no `std`), and this crate consumes the parent
+//! host functions, no `wasm-bindgen`. This crate is **not** `#![no_std]`:
+//! several leaves rely on the std prelude (`Vec`, `vec!`) and the crate root
+//! has no `extern crate alloc`, so the claim is scoped to imports — leaf
+//! kernels use only `core`/`alloc` types (no I/O, clock, thread or host
+//! facilities, `std::fs` appears only in `#[cfg(test)]` source-scan tests),
+//! and the zero-import property is enforced on the built artifact by
+//! `tests/zero_import.rs`, not by `no_std`. This crate consumes the parent
 //! (`chicago-tdd-tools`) with `default-features = false, features =
 //! ["logging", "conformance"]` (conformance is an empty additive feature
 //! gating the core-only pn64 kernel re-exported by `pn64_audit`) —
@@ -29,26 +34,24 @@
 //! into the module. A build whose import section is non-empty is a Gate-0
 //! build failure (check with `wasm-objdump -x`).
 //!
-//! ## Leaf module lanes
+//! ## Leaf modules
 //!
 //! The eight `extern "C"` leaf entry points are defined in sibling leaf
-//! modules and re-exported here so they are exported from the compiled
-//! cdylib (same pattern as `ctt-wasm-guest` re-exporting the parent's guest
-//! surface). The `pub use` lines below land with the leaf lanes:
+//! modules (all landed) and re-exported at the crate root so they are
+//! exported from the compiled cdylib (same pattern as `ctt-wasm-guest`
+//! re-exporting the parent's guest surface):
 //!
-//! - **MG2**: 2 leaf kernels (ids 1-2: hhi_calc, netting_engine)
-//! - **MG3**: 2 leaf kernels (ids 3-4: simm_matrix, collateral_lp); **MG4** carries ids 7-10 (vote_reconciler, netting_settler, fractional_shares, pn64_audit) — see the ten-slot table below
+//! - ids 1-2: `hhi_calc`, `netting_engine`
+//! - ids 3-4: `simm_matrix`, `collateral_lp`
+//! - ids 7-10: `vote_reconciler`, `netting_settler`, `fractional_shares`,
+//!   `pn64_audit`
 //!
-//! Each leaf module MUST define its entry points as
+//! See the leaf-id table at the end of this file (ids 5/6 reserved).
+//!
+//! Each leaf module defines its entry point as
 //! `#[no_mangle] pub extern "C" fn mgi_<leaf>_compute(...)` matching the
 //! uniform signature above, and this file re-exports them unmodified —
 //! a duplicate `#[no_mangle]` symbol here would break the cdylib link.
-//!
-//! ```text
-//! // After MG2/MG3 land, uncomment (module names per the landing lanes):
-//! // pub use crate::{alpha::*, beta::*}; // MG2 leaves
-//! // pub use crate::{gamma::*, delta::*}; // MG3 leaves
-//! ```
 //!
 //! ## MGI1 header (16 bytes, little-endian, tightly packed, no padding)
 //!
@@ -59,13 +62,15 @@
 //! | Offset | Size | Field | Law |
 //! |--------|------|-------|-----|
 //! | 0      | 4    | `magic` | ASCII `MGI1`; anything else is `ERR_BAD_MAGIC` |
-//! | 4      | 1    | `leaf_id` | leaf kernel identity, stable across releases; a leaf must refuse a header naming a different leaf (`ERR_BAD_HANDLE`-class mismatch → `ERR_BAD_MAGIC`) |
+//! | 4      | 1    | `leaf_id` | leaf kernel identity, stable across releases; must be in [`KNOWN_LEAF_IDS`] (1-4, 7-10; 5/6 reserved) else `ERR_BAD_MAGIC` in [`parse_header`]; a leaf must also refuse a header naming a different known leaf (`ERR_BAD_MAGIC`) |
 //! | 5      | 1    | `scale_tag` | one of [`fixed::TAG_MONEY`]/[`fixed::TAG_RATIO`]/[`fixed::TAG_HHI`]/[`fixed::TAG_SHARES`]; anything else is `ERR_BAD_SCALE` |
 //! | 6      | 2    | `reserved` | must be zero (`ERR_RESERVED_NOT_ZERO`) |
 //! | 8      | 8    | `dims` | `u64` element count of the payload that follows; `ERR_TRUNCATED` when `in_len < 16 + dims * elem_size` for the leaf's element size, `ERR_LENGTH` when `dims` is outside the leaf's documented bounds |
 //!
-//! Parse law: verify magic → version-consistent layout → reserved-zero →
-//! scale → dims bounds, in that order, returning the first failing errno.
+//! Parse law: verify length → magic → reserved-zero → scale → known leaf id
+//! (all in [`parse_header`]), then leaf-specific leaf match and dims bounds in
+//! the leaf, in that order, returning the first failing errno. MGI1 has no
+//! version field, so `errno::ERR_BAD_VERSION` is never returned by this crate.
 //! Encode law: the [`Mgi1Header::encode`] writer emits exactly 16 bytes and
 //! is the inverse of [`parse_header`] on well-formed input.
 
@@ -76,6 +81,9 @@ pub mod fixed;
 
 /// ABI revision reported by [`mgi_abi_version`] (v1).
 pub const MGI_ABI_VERSION: u32 = 1;
+
+/// Leaf ids assigned in the leaf-id table; 5 and 6 are reserved (not assigned).
+pub const KNOWN_LEAF_IDS: [u8; 8] = [1, 2, 3, 4, 7, 8, 9, 10];
 
 /// Magic bytes `MGI1`.
 pub const MGI1_MAGIC: [u8; 4] = *b"MGI1";
@@ -123,9 +131,10 @@ impl Mgi1Header {
 pub type HeaderResult<T> = Result<T, i32>;
 
 /// Parse a 16-byte MGI1 header from the front of `buf`, applying the
-/// crate-doc parse law in order: magic → reserved → scale. `leaf_id`
-/// agreement and `dims` bounds are leaf-specific and checked by the leaf
-/// after this returns.
+/// crate-doc parse law in order: magic → reserved → scale → known leaf id
+/// ([`KNOWN_LEAF_IDS`]; unknown or reserved ids 0, 5, 6, 11+ yield
+/// `ERR_BAD_MAGIC`). Agreement of `leaf_id` with the specific leaf and `dims`
+/// bounds are leaf-specific and checked by the leaf after this returns.
 pub fn parse_header(buf: &[u8]) -> HeaderResult<Mgi1Header> {
     if buf.len() < Mgi1Header::SIZE {
         return Err(errno::ERR_TRUNCATED);
@@ -140,6 +149,9 @@ pub fn parse_header(buf: &[u8]) -> HeaderResult<Mgi1Header> {
     let scale_tag = buf[5];
     if fixed::scale_of(scale_tag).is_none() {
         return Err(errno::ERR_BAD_SCALE);
+    }
+    if !KNOWN_LEAF_IDS.contains(&leaf_id) {
+        return Err(errno::ERR_BAD_MAGIC);
     }
     let dims = u64::from_le_bytes(buf[8..16].try_into().map_err(|_| errno::ERR_TRUNCATED)?);
     Ok(Mgi1Header { leaf_id, scale_tag, dims })
@@ -199,28 +211,91 @@ mod tests {
     fn header_dims_decode_little_endian() {
         let mut b = [0u8; 16];
         b[0..4].copy_from_slice(b"MGI1");
+        b[4] = LEAF_ID_HHI_CALC; // unknown leaf ids are refused by parse_header
         b[5] = fixed::TAG_MONEY; // MX8 repair: scale_tag 0 is ERR_BAD_SCALE
         b[8..16].copy_from_slice(&0xDEAD_BEEF_u64.to_le_bytes());
         assert_eq!(parse_header(&b).unwrap().dims, 0xDEAD_BEEF);
     }
 
     #[test]
+    fn header_parse_rejects_unknown_and_reserved_leaf_ids() {
+        for id in [0u8, 5, 6, 11, 99, 255] {
+            let b = Mgi1Header { leaf_id: id, scale_tag: fixed::TAG_MONEY, dims: 1 }.to_bytes();
+            assert_eq!(parse_header(&b).unwrap_err(), errno::ERR_BAD_MAGIC, "leaf id {id}");
+        }
+        for id in KNOWN_LEAF_IDS {
+            let b = Mgi1Header { leaf_id: id, scale_tag: fixed::TAG_MONEY, dims: 1 }.to_bytes();
+            assert_eq!(parse_header(&b).unwrap().leaf_id, id);
+        }
+    }
+
+    /// Non-comment body of a top-level TOML table (`[name]`), up to the next
+    /// table header.
+    fn table_body(manifest: &str, name: &str) -> String {
+        let header = format!("[{name}]");
+        let mut in_table = false;
+        let mut body = String::new();
+        for line in manifest.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_table = t == header;
+                continue;
+            }
+            if in_table && !t.is_empty() && !t.starts_with('#') {
+                body.push_str(t);
+                body.push('\n');
+            }
+        }
+        body
+    }
+
+    /// Dependency keys (names) declared in a table body: `name = ...` lines
+    /// at the start of an entry (continuation lines of multi-line arrays do
+    /// not contain a top-level `=` key form).
+    fn dep_names(body: &str) -> Vec<String> {
+        body.lines()
+            .filter_map(|l| {
+                let (k, _) = l.split_once('=')?;
+                let k = k.trim();
+                let is_key = !k.is_empty()
+                    && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                is_key.then(|| k.to_string())
+            })
+            .collect()
+    }
+
+    #[test]
     fn zero_import_law_is_documented_dependency_set() {
-        // Chicago check on the real manifest: the dependency set must stay
-        // exactly the proven minimal set (no uuid/async/otel features that
-        // would drag imports into the wasm module).
+        // Chicago check on the real manifest, parsed by table: the
+        // `[dependencies]` set must stay exactly the parent crate with default
+        // features off and the minimal feature list (no uuid/async/otel
+        // features that would drag imports into the wasm module).
         let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
             .expect("read Cargo.toml");
+        let deps = table_body(&manifest, "dependencies");
+        assert_eq!(dep_names(&deps), ["chicago-tdd-tools"], "dependency set must stay minimal");
         assert!(
-            manifest.contains("default-features = false"),
+            deps.contains("default-features = false"),
             "parent dep must disable default features"
         );
-        assert!(manifest.contains("\"logging\""), "logging feature required");
-        for banned in ["uuid", "wasm-bindgen", "tokio", "async", "otel"] {
-            assert!(
-                !manifest.contains(banned),
-                "banned dependency token {banned:?} in Cargo.toml — zero-import law"
-            );
+        // Feature strings declared on the parent dependency.
+        let features: Vec<&str> = deps.split('"').skip(1).step_by(2).collect();
+        assert!(features.contains(&"logging"), "logging feature required");
+        assert!(features.contains(&"conformance"), "conformance feature required");
+        for f in &features {
+            for banned in ["uuid", "wasm-bindgen", "tokio", "async", "otel"] {
+                assert!(
+                    !f.contains(banned),
+                    "banned feature {f:?} ({banned}) in [dependencies] — zero-import law"
+                );
+            }
+        }
+        // Dev-dependencies never ship in the cdylib, but banned crates are
+        // still refused by name.
+        for name in dep_names(&table_body(&manifest, "dev-dependencies")) {
+            for banned in ["uuid", "wasm-bindgen", "tokio"] {
+                assert!(!name.contains(banned), "banned dev-dependency {name:?}");
+            }
         }
     }
 }

@@ -166,8 +166,8 @@ pub const fn outcome_from_court_tag(tag: u8) -> CourtOutcome {
 /// * `timestamp_ms = 0`, `run_id = 0`, `wall_ms = 0` — time is a host
 ///   concern; the guest records none.
 /// * `total_ticks = steps as u64` — ticks observed are the replayed steps.
-/// * `thermal = Warm` (nominal), `budget_met = true` (the guest only
-///   constructs a receipt after its replay completed).
+/// * `thermal = Warm` (nominal), `budget_met = (steps == total_events)`;
+///   a `Complete` byte over a short replay downgrades to `Skip`.
 /// * `outcome` decoded from the ABI outcome byte via [`outcome_from_abi`]
 ///   (fail-closed on unknown bytes).
 ///
@@ -188,7 +188,16 @@ pub fn guest_receipt(
     // Constructed directly (not through `CourtReceiptV1::new`) to keep the
     // guest path infallible; every field satisfies the constructor's
     // validation by construction.
-    let _ = total_events;
+    //
+    // Truncation law: a session `Complete` byte (1) only seals as `Pass` when
+    // every bound event was replayed (`steps == total_events`). A shorter
+    // replay downgrades to `Skip` (unfinished, not failed), and `budget_met`
+    // is derived from the same real data instead of hardcoded.
+    let fully_replayed = steps == total_events;
+    let outcome = match outcome_from_abi(outcome_byte) {
+        CourtOutcome::Pass if !fully_replayed => CourtOutcome::Skip,
+        other => other,
+    };
     CourtReceiptV1 {
         subject_hash,
         parent_receipt_hash: [0u8; 32],
@@ -198,8 +207,8 @@ pub fn guest_receipt(
             total_ticks: u64::from(steps),
             wall_ms: 0,
             thermal: ThermalClass::Warm,
-            outcome: outcome_from_abi(outcome_byte),
-            budget_met: true,
+            outcome,
+            budget_met: fully_replayed,
         },
         positive_control: [0u8; 32],
         metadata_digest: trajectory_digest,
@@ -209,6 +218,145 @@ pub fn guest_receipt(
     }
 }
 
+/// Like [`guest_receipt`], but additionally consults the terminal marking
+/// (SX8-F1).
+///
+/// A lawful-prefix session latches `Complete` even when the net's
+/// terminal place was never reached, so `Pass` requires
+/// `final_marking == terminal_marking`; otherwise `Complete` downgrades to
+/// `Skip` (and `budget_met` stays tied to full replay).
+#[must_use]
+pub fn guest_receipt_checked(
+    subject_hash: [u8; 32],
+    steps: u32,
+    total_events: u32,
+    outcome_byte: u8,
+    trajectory_digest: [u8; 32],
+    final_marking: u64,
+    terminal_marking: u64,
+) -> CourtReceiptV1 {
+    let mut receipt =
+        guest_receipt(subject_hash, steps, total_events, outcome_byte, trajectory_digest);
+    if receipt.metrics.outcome == CourtOutcome::Pass && final_marking != terminal_marking {
+        receipt.metrics.outcome = CourtOutcome::Skip;
+    }
+    receipt
+}
+
+/// Host-side admission policy for guest-produced receipts. The host, not the
+/// guest, decides which seal outcomes and flags are acceptable.
+///
+/// `Default` is the strictest seal-compatible policy: only `Pass`, with
+/// `budget_met` and `fail_closed` both required.
+#[allow(clippy::struct_excessive_bools)] // Five outcome-admission flags + two receipt-flag requirements
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostSealPolicy {
+    /// Accept `CourtOutcome::Pass`.
+    pub allow_pass: bool,
+    /// Accept `CourtOutcome::Skip`.
+    pub allow_skip: bool,
+    /// Accept `CourtOutcome::Fail`.
+    pub allow_fail: bool,
+    /// Accept `CourtOutcome::Error`.
+    pub allow_error: bool,
+    /// Accept `CourtOutcome::Refused`.
+    pub allow_refused: bool,
+    /// Reject receipts whose `budget_met` flag is clear.
+    pub require_budget_met: bool,
+    /// Reject receipts whose `fail_closed` flag is clear.
+    pub require_fail_closed: bool,
+}
+
+impl Default for HostSealPolicy {
+    fn default() -> Self {
+        Self {
+            allow_pass: true,
+            allow_skip: false,
+            allow_fail: false,
+            allow_error: false,
+            allow_refused: false,
+            require_budget_met: true,
+            require_fail_closed: true,
+        }
+    }
+}
+
+/// Typed reason a receipt violates a [`HostSealPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyViolation {
+    /// The receipt's seal outcome is not permitted by the host policy.
+    OutcomeNotAllowed,
+    /// The policy requires `budget_met` but the receipt's flag is clear.
+    BudgetNotMet,
+    /// The policy requires `fail_closed` but the receipt's flag is clear.
+    NotFailClosed,
+}
+
+impl HostSealPolicy {
+    /// Checks `receipt` against this policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`PolicyViolation`] found (outcome, then flags).
+    pub const fn check(self, receipt: &CourtReceiptV1) -> Result<(), PolicyViolation> {
+        let allowed = match receipt.metrics.outcome {
+            CourtOutcome::Pass => self.allow_pass,
+            CourtOutcome::Skip => self.allow_skip,
+            CourtOutcome::Fail => self.allow_fail,
+            CourtOutcome::Error => self.allow_error,
+            CourtOutcome::Refused => self.allow_refused,
+        };
+        if !allowed {
+            return Err(PolicyViolation::OutcomeNotAllowed);
+        }
+        if self.require_budget_met && !receipt.metrics.budget_met {
+            return Err(PolicyViolation::BudgetNotMet);
+        }
+        if self.require_fail_closed && !receipt.fail_closed {
+            return Err(PolicyViolation::NotFailClosed);
+        }
+        Ok(())
+    }
+}
+
+/// [`guest_receipt_checked`] plus host policy enforcement: the receipt the
+/// guest built is admitted only if `policy` accepts its outcome and flags.
+///
+/// # Errors
+///
+/// Returns [`PolicyViolation`] when the host policy rejects the receipt.
+#[allow(clippy::too_many_arguments)] // Mirrors guest_receipt_checked parameters plus host admission policy
+pub fn guest_receipt_checked_with_policy(
+    policy: HostSealPolicy,
+    subject_hash: [u8; 32],
+    steps: u32,
+    total_events: u32,
+    outcome_byte: u8,
+    trajectory_digest: [u8; 32],
+    final_marking: u64,
+    terminal_marking: u64,
+) -> Result<CourtReceiptV1, PolicyViolation> {
+    let receipt = guest_receipt_checked(
+        subject_hash,
+        steps,
+        total_events,
+        outcome_byte,
+        trajectory_digest,
+        final_marking,
+        terminal_marking,
+    );
+    policy.check(&receipt)?;
+    Ok(receipt)
+}
+
+/// Fail-closed chain-hash sentinel: `BLAKE3("ctt-guest-chain-refused-v1")`.
+/// Distinct from the all-zero genesis parent, and equal to a real link
+/// `BLAKE3(prev ‖ record[0..304])` only by a BLAKE3 collision (different
+/// input length, 26 vs 336 bytes).
+fn chain_refused_sentinel() -> [u8; 32] {
+    blake3::hash(b"ctt-guest-chain-refused-v1").into()
+}
+
 /// Computes the guest-side chain hash over `prev` and `receipt`, reusing the
 /// landed chain law: `BLAKE3(prev ‖ encoded_receipt_bytes[0..304])`.
 ///
@@ -216,19 +364,14 @@ pub fn guest_receipt(
 /// receipt's `parent_receipt_hash` equals `prev`; it is exposed separately so
 /// a guest can chain receipts without mutating the receipt struct.
 ///
-/// # Panics
-///
-/// Only if the receipt's `name` violates [`crate::ledger::receipt::NAME_MAX`]/interior-NUL —
-/// impossible for the fixed guest name, asserted by
-/// `guest_name_within_name_max`; the panic is the loud failure.
+/// An encode-boundary refusal (name over `NAME_MAX`/interior NUL; impossible
+/// for the fixed guest name) fails closed to a distinct non-zero sentinel
+/// (never the all-zero genesis parent), which never matches a real chain link.
 #[must_use]
 pub fn guest_chain_hash(prev: [u8; 32], receipt: &CourtReceiptV1) -> [u8; 32] {
-    // JUSTIFICATION: guest names are the compile-time constant
-    // GUEST_RECEIPT_NAME (asserted <= NAME_MAX by
-    // `guest_name_within_name_max`), so the encode-boundary name check
-    // cannot fire here; a panic is the loud failure, not a silent clamp.
-    #[allow(clippy::expect_used)]
-    let encoded = receipt.encode().expect("guest receipt name within NAME_MAX");
+    let Ok(encoded) = receipt.encode() else {
+        return chain_refused_sentinel();
+    };
     let mut hasher = Hasher::new();
     hasher.update(&prev);
     hasher.update(&encoded[..304]);
@@ -244,18 +387,13 @@ pub fn guest_chain_hash(prev: [u8; 32], receipt: &CourtReceiptV1) -> [u8; 32] {
 /// [`guest_chain_hash`] to preview the linkage) before calling this when the
 /// receipt is not genesis.
 ///
-/// # Panics
-///
-/// Only if the receipt's `name` violates the [`crate::ledger::receipt::NAME_MAX`]/interior-NUL
-/// encode boundary — impossible for the fixed guest name; the panic is the
-/// loud failure, not a silent clamp.
+/// An encode-boundary refusal (name over `NAME_MAX`/interior NUL; impossible
+/// for the fixed guest name) fails closed to an all-zero record, which the
+/// host's `from_bytes_verified` refuses.
 #[must_use]
 pub fn encode_receipt_wire(receipt: &CourtReceiptV1) -> [u8; COURT_RECORD_LEN] {
-    // JUSTIFICATION: same name-boundary argument as `guest_chain_hash`.
-    #[allow(clippy::expect_used)]
     ChainedCourtReceipt::from_receipt(receipt)
-        .expect("guest receipt name within NAME_MAX")
-        .encode()
+        .map_or([0u8; COURT_RECORD_LEN], |chained| chained.encode())
 }
 
 #[cfg(test)]
@@ -376,6 +514,28 @@ mod tests {
         }
     }
 
+    /// Truncated replay (steps < total_events) with a Complete byte must not
+    /// seal as Pass; budget_met derives from real data.
+    #[test]
+    fn truncated_complete_does_not_seal() {
+        let r = guest_receipt(SUBJECT, 3, 9, 1, TRAJECTORY);
+        assert_eq!(r.metrics.outcome, CourtOutcome::Skip);
+        assert!(!r.metrics.budget_met);
+        let w = encode_receipt_wire(&r);
+        assert!(matches!(seal_wire(&w), Err(SealError::NotAdmitted { .. })));
+        assert!(guest_pass().metrics.budget_met);
+    }
+
+    /// Lawful prefix short of the terminal marking must not seal as Pass.
+    #[test]
+    fn non_terminal_marking_does_not_seal() {
+        let r = guest_receipt_checked(SUBJECT, 4, 4, 1, TRAJECTORY, 0b0100, 0b1000);
+        assert_eq!(r.metrics.outcome, CourtOutcome::Skip);
+        let ok = guest_receipt_checked(SUBJECT, 4, 4, 1, TRAJECTORY, 0b1000, 0b1000);
+        assert_eq!(ok.metrics.outcome, CourtOutcome::Pass);
+        assert!(seal_wire(&encode_receipt_wire(&ok)).is_ok());
+    }
+
     /// Determinism: identical summaries produce byte-identical wire records.
     #[test]
     fn identical_replays_produce_identical_wire() {
@@ -411,6 +571,15 @@ mod tests {
         let child_entry = ChainedCourtReceipt::from_receipt(&child).expect("valid");
         assert_eq!(child_entry.prev_hash(), parent_entry.stored_hash());
         Blake3ChainValidator::assert_chain_valid(&[parent_entry, child_entry]);
+    }
+
+    /// The fail-closed chain sentinel is not the genesis parent.
+    #[test]
+    fn chain_refused_sentinel_is_not_genesis() {
+        assert_ne!(chain_refused_sentinel(), [0u8; 32]);
+        let mut bad = guest_pass();
+        bad.name = "x".repeat(NAME_MAX + 1);
+        assert_eq!(guest_chain_hash([0u8; 32], &bad), chain_refused_sentinel());
     }
 
     /// Name fits the wire budget with room to spare.

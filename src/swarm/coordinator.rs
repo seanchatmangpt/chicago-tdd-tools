@@ -141,11 +141,22 @@ impl SwarmCoordinator {
         };
 
         // Find best member for task
-        let member_id = self.find_best_member(&task)?;
+        let member_id = match self.find_best_member(&task) {
+            Ok(id) => id,
+            Err(e) => {
+                self.task_queue.requeue_front(task);
+                return Err(e);
+            }
+        };
 
-        // Assign task to member
-        if let Some(member) = self.membership.get_member_mut(&member_id) {
-            member.assign_task()?;
+        // Assign task to member; on failure the task goes back to the queue
+        let assigned = self
+            .membership
+            .get_member_mut(&member_id)
+            .map_or(Err(SwarmError::NoCandidate), SwarmMember::assign_task);
+        if let Err(e) = assigned {
+            self.task_queue.requeue_front(task);
+            return Err(e);
         }
 
         self.task_assignments.insert(task.id.clone(), member_id.clone());
@@ -167,13 +178,9 @@ impl SwarmCoordinator {
             }
         }
 
-        if candidates.is_empty() {
-            return Err(SwarmError::NoCandidate);
-        }
-
         // Sort by reputation (highest first) and return best
         candidates.sort_by(|a, b| b.1.cmp(&a.1));
-        Ok(candidates[0].0.clone())
+        candidates.into_iter().next().map(|(id, _)| id).ok_or(SwarmError::NoCandidate)
     }
 
     /// Record task completion
@@ -414,6 +421,36 @@ mod tests {
         ));
 
         assert_eq!(coordinator.assignment_count(), 0);
+    }
+
+    #[test]
+    fn test_unassignable_task_is_not_lost_and_runs_after_member_joins() {
+        let mut coordinator = SwarmCoordinator::new();
+        coordinator.submit_task(TaskRequest::new(
+            "task-1".to_string(),
+            "Academic".to_string(),
+            "op".to_string(),
+            "data".to_string(),
+        ));
+
+        // Negative: no member can take it -> typed error, task stays queued.
+        let err = coordinator.distribute_next_task();
+        assert!(matches!(err, Err(SwarmError::NoCandidate)));
+        assert_eq!(coordinator.task_queue.task_count(), 1);
+        assert_eq!(coordinator.assignment_count(), 0);
+
+        // Round trip: member joins, same task is now distributed.
+        coordinator.register_member(
+            SwarmMember::new("agent-1".to_string(), "Agent".to_string())
+                .with_sector("Academic".to_string())
+                .with_capacity(10),
+        );
+        let (task_id, member_id) =
+            coordinator.distribute_next_task().expect("task should distribute after join");
+        assert_eq!(task_id, "task-1");
+        assert_eq!(member_id, "agent-1");
+        assert_eq!(coordinator.task_queue.task_count(), 0);
+        assert_eq!(coordinator.assignment_count(), 1);
     }
 
     #[test]

@@ -75,19 +75,26 @@ impl DistributedConsensus {
         let sig_hash = hasher.finish();
         let vote = ConsensusVote {
             node_id: self.node_id.clone(),
-            receipt_id: receipt_id.clone(),
+            receipt_id,
             approved,
             timestamp,
             mock_signature: format!("mock_sig_{}_{:x}", self.node_id, sig_hash),
         };
 
-        self.votes.entry(receipt_id).or_default().push(vote.clone());
+        self.record_vote(vote.clone());
         vote
     }
 
     /// Record a vote from another node
     pub fn record_vote(&mut self, vote: ConsensusVote) {
-        self.votes.entry(vote.receipt_id.clone()).or_default().push(vote);
+        // One vote per node per receipt: a later vote replaces the earlier one, which
+        // bounds memory and prevents a single node from stuffing the ballot.
+        let entry = self.votes.entry(vote.receipt_id.clone()).or_default();
+        if let Some(existing) = entry.iter_mut().find(|v| v.node_id == vote.node_id) {
+            *existing = vote;
+        } else {
+            entry.push(vote);
+        }
     }
 
     /// Check if consensus reached for a receipt
@@ -226,7 +233,7 @@ impl TimeTravelDebugger {
     /// Step forward one snapshot
     #[must_use]
     pub fn step_forward(&mut self) -> Option<&ExecutionSnapshot> {
-        if self.current_index < self.snapshots.len() - 1 {
+        if self.current_index.saturating_add(1) < self.snapshots.len() {
             self.current_index += 1;
             Some(&self.snapshots[self.current_index])
         } else {
@@ -327,8 +334,9 @@ impl PerformanceProphet {
         let recent: Vec<u64> =
             contract_history.iter().rev().take(self.window_size).copied().collect();
 
-        let sum: u64 = recent.iter().sum();
-        let avg = sum / recent.len() as u64;
+        // Sum in u128 so large tick values cannot overflow; the mean of u64s fits in u64.
+        let sum: u128 = recent.iter().map(|&t| u128::from(t)).sum();
+        let avg = u64::try_from(sum / recent.len() as u128).unwrap_or(u64::MAX);
 
         // Calculate standard deviation for confidence interval
         #[allow(clippy::cast_precision_loss)]
@@ -361,7 +369,9 @@ impl PerformanceProphet {
     pub fn detect_regression(&self, contract_name: &str, current_ticks: u64) -> bool {
         let prediction = self.predict(contract_name);
         // Use 2 sigma (95% confidence interval)
-        let upper_bound = prediction.predicted_ticks + (2 * prediction.confidence_interval);
+        let upper_bound = prediction
+            .predicted_ticks
+            .saturating_add(prediction.confidence_interval.saturating_mul(2));
         current_ticks > upper_bound
     }
 }
@@ -411,8 +421,8 @@ impl QualityMetrics {
     /// Update metrics with a test receipt
     #[allow(clippy::cast_precision_loss)] // Precision loss acceptable for statistical calculations
     pub fn update(&mut self, receipt: &TestReceipt, execution_time: Duration) {
-        self.total_tests += 1;
-        self.execution_time += execution_time;
+        self.total_tests = self.total_tests.saturating_add(1);
+        self.execution_time = self.execution_time.saturating_add(execution_time);
 
         match receipt.result {
             TestOutcome::Pass => self.tests_passed += 1,
@@ -580,6 +590,131 @@ mod tests {
 
         assert!(!prophet.detect_regression("test1", 12));
         assert!(prophet.detect_regression("test1", 100));
+    }
+
+    fn vote_from(node: &str, receipt: &str, approved: bool) -> ConsensusVote {
+        ConsensusVote {
+            node_id: node.to_string(),
+            receipt_id: receipt.to_string(),
+            approved,
+            timestamp: 0,
+            mock_signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_consensus_rejects_when_quorum_disapproves() {
+        let mut consensus = DistributedConsensus::new("n1".to_string(), 3);
+        consensus.vote("r".to_string(), true);
+        consensus.record_vote(vote_from("n2", "r", false));
+        consensus.record_vote(vote_from("n3", "r", false));
+        assert_eq!(consensus.has_consensus("r"), Some(false));
+        assert_eq!(consensus.consensus_status("r"), ConsensusStatus::Rejected);
+    }
+
+    #[test]
+    fn test_consensus_one_vote_per_node_replaces_earlier() {
+        let mut consensus = DistributedConsensus::new("n1".to_string(), 3);
+        consensus.vote("r".to_string(), true);
+        consensus.record_vote(vote_from("n1", "r", false));
+        consensus.record_vote(vote_from("n1", "r", true));
+        // Ballot stuffing by one node must not reach quorum.
+        assert_eq!(
+            consensus.consensus_status("r"),
+            ConsensusStatus::Pending { votes: 1, needed: 3 }
+        );
+        assert_eq!(consensus.has_consensus("unknown"), None);
+    }
+
+    #[test]
+    fn test_time_travel_step_round_trip_and_bounds() {
+        let mut dbg = TimeTravelDebugger::new();
+        let a = dbg.snapshot("c".to_string(), 1, "a".to_string());
+        let _b = dbg.snapshot("c".to_string(), 2, "b".to_string());
+        let _c = dbg.snapshot("c".to_string(), 3, "c".to_string());
+
+        assert_eq!(dbg.replay_from(&a).map(|s| s.ticks), Some(1));
+        assert_eq!(dbg.step_forward().map(|s| s.ticks), Some(2));
+        assert_eq!(dbg.step_forward().map(|s| s.ticks), Some(3));
+        assert!(dbg.step_forward().is_none());
+        assert_eq!(dbg.step_backward().map(|s| s.state.clone()), Some("b".to_string()));
+        assert_eq!(dbg.current_snapshot().map(|s| s.ticks), Some(2));
+        assert!(dbg.replay_from("missing").is_none());
+        assert_eq!(dbg.current_snapshot().map(|s| s.ticks), Some(2));
+    }
+
+    #[test]
+    fn test_time_travel_stop_recording_drops_snapshots() {
+        let mut dbg = TimeTravelDebugger::default();
+        dbg.stop_recording();
+        assert!(dbg.snapshot("c".to_string(), 1, "s".to_string()).is_empty());
+        assert!(dbg.snapshots().is_empty());
+        dbg.start_recording();
+        assert!(!dbg.snapshot("c".to_string(), 1, "s".to_string()).is_empty());
+        assert_eq!(dbg.snapshots().len(), 1);
+    }
+
+    #[test]
+    fn test_prophet_without_history_has_zero_confidence() {
+        let mut prophet = PerformanceProphet::default();
+        let empty = prophet.predict("none");
+        assert!((empty.confidence - 0.0).abs() < f64::EPSILON);
+        prophet.record("other".to_string(), 5);
+        assert!((prophet.predict("none").confidence - 0.0).abs() < f64::EPSILON);
+        let known = prophet.predict("other");
+        assert_eq!(known.predicted_ticks, 5);
+        assert!(known.confidence > 0.0);
+    }
+
+    #[test]
+    fn test_prophet_large_ticks_do_not_overflow() {
+        let mut prophet = PerformanceProphet::new();
+        prophet.record("big".to_string(), u64::MAX);
+        prophet.record("big".to_string(), u64::MAX);
+        assert_eq!(prophet.predict("big").predicted_ticks, u64::MAX);
+        assert!(!prophet.detect_regression("big", u64::MAX));
+    }
+
+    #[test]
+    fn test_quality_metrics_tracks_failures_and_violations() {
+        let mut metrics = QualityMetrics::new();
+        let contract = crate::core::contract::TestContract::hot_path("t", &["m"]);
+        let ok = TestReceipt::from_contract(
+            &contract,
+            crate::core::receipt::TimingMeasurement::new(4, 1, "hot".to_string(), true, 8),
+            TestOutcome::Pass,
+        );
+        let bad = TestReceipt::from_contract(
+            &contract,
+            crate::core::receipt::TimingMeasurement::new(20, 1, "hot".to_string(), false, 8),
+            TestOutcome::Fail,
+        );
+        metrics.update(&ok, Duration::from_millis(1));
+        metrics.update(&bad, Duration::from_millis(2));
+
+        assert_eq!(metrics.total_tests, 2);
+        assert_eq!(metrics.tests_passed, 1);
+        assert_eq!(metrics.tests_failed, 1);
+        assert_eq!(metrics.tau_violations, 1);
+        assert_eq!(metrics.max_tau, 20);
+        assert_eq!(metrics.min_tau, 4);
+        assert!((metrics.average_tau - 12.0).abs() < 1e-9);
+        assert!((metrics.pass_rate() - 0.5).abs() < 1e-9);
+        assert!((metrics.failure_rate() - 0.5).abs() < 1e-9);
+        assert!((metrics.tau_violation_rate() - 0.5).abs() < 1e-9);
+        assert_eq!(metrics.execution_time, Duration::from_millis(3));
+        let summary = metrics.dashboard_summary();
+        assert!(summary.contains("Total Tests:      2"));
+        assert!(summary.contains("Max τ:            20 ticks"));
+    }
+
+    #[test]
+    fn test_quality_metrics_empty_summary_has_no_sentinel_leak() {
+        let metrics = QualityMetrics::new();
+        assert!(metrics.pass_rate().abs() < f64::EPSILON);
+        let summary = metrics.dashboard_summary();
+        assert!(summary.contains("Min τ:            0 ticks"));
+        assert!(!summary.contains(&u64::MAX.to_string()));
     }
 
     #[test]

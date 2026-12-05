@@ -9,7 +9,9 @@
 //! drives that census over the E-M13 single artifact — one cdylib per the
 //! single-artifact decision — and asserts the doctrine bound: a `Pass`
 //! receipt must census `imports == ∅`; an absent artifact is an honest
-//! typed skip (`Skipped{ArtifactMissing}`), never a silent pass.
+//! typed skip (`Skipped{ArtifactMissing}`), never a silent pass: the skip
+//! prints a `[SKIP]` line to stderr, and `MERGER_REQUIRE_WASM=1` turns the
+//! skip into a test failure.
 //!
 //! Tier 2 (later, via the temprun bridge): instantiation-level proof that
 //! the module can be instantiated by a fuel-limited runtime with no host
@@ -68,8 +70,24 @@ fn single_artifact_census_passes_or_honestly_skips() {
         GuestAuditStatus::Skipped { reason: SkipKind::ArtifactMissing { path: missing } } => {
             // Honest-skip law: the absent artifact names the probed path.
             assert_eq!(missing, path.display().to_string(), "skip must name the probed path");
+            // Loud skip: stderr line the harness surfaces with --nocapture,
+            // and a hard failure when the operator requires the artifact.
+            let require = std::env::var("MERGER_REQUIRE_WASM").is_ok_and(|v| v == "1");
+            assert!(
+                !require,
+                "MERGER_REQUIRE_WASM=1 but wasm artifact is missing: {missing} \
+                 (build with the wasm32-unknown-unknown release profile)"
+            );
+            std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!(
+                    "[SKIP] zero-import census: wasm artifact missing at {missing}; \
+                     set MERGER_REQUIRE_WASM=1 to fail instead\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write skip notice to stderr");
         }
-        other => panic!("unexpected audit status: {other:?}"),
     }
 }
 
