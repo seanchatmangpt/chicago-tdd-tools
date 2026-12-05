@@ -1,13 +1,5 @@
-# Nextest configuration for chicago-tdd-tools
-# INERT FILE (audit W11): cargo-nextest reads .config/nextest.toml only —
-# this root-level copy is not consumed by any tool. Kept only because
-# cookbook/src/design-patterns/timeout-defense.md links to it as an example.
+# INERT: cargo-nextest does not read this file. The live configuration is
+# .config/nextest.toml (profiles, timeouts, thread counts, overrides).
+# This file is kept only because cookbook/src/design-patterns/timeout-defense.md
+# links to it. Do not add settings here.
 # Reference: https://nexte.st/docs/configuration/
-
-[profile.default]
-# Default timeout for tests in seconds
-# Panic tests need extra time to unwind properly
-# Increased for weaver integration tests that need time to process telemetry
-timeout = "120s"
-# Number of test threads
-test-threads = 4

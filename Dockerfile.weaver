@@ -1,28 +1,71 @@
 # Standing weaver live-check service. Downloads the real, official
 # open-telemetry/weaver linux release binary (no cross-compilation of our
 # own Rust workspace needed -- weaver is a separate upstream CLI tool, not
-# code owned by this repo) matching the cluster node's arm64 architecture,
-# bundled with this repo's real registry/model semantic-convention corpus.
+# code owned by this repo), for the build platform's architecture
+# (x86_64 or aarch64 via TARGETARCH), bundled with this repo's real
+# registry/model semantic-convention corpus.
+#
+# Version source of truth: weaver-toolkit/VERSIONS.env (build context = repo root).
+# Override with --build-arg WEAVER_VERSION=x.y.z.
 FROM debian:bookworm-slim AS fetch
-ARG WEAVER_VERSION=latest
+ARG TARGETARCH
+ARG WEAVER_VERSION=
 RUN apt-get update && apt-get install -y --no-install-recommends curl xz-utils ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /w
+COPY weaver-toolkit/VERSIONS.env /w/VERSIONS.env
 # musl build: statically linked, avoids the glibc-version mismatch the
 # gnu build hit against debian:bookworm-slim's older glibc (confirmed live:
 # "GLIBC_2.39 not found" at container start against the gnu asset).
-RUN curl -fL -o weaver.tar.xz \
-      "https://github.com/open-telemetry/weaver/releases/${WEAVER_VERSION}/download/weaver-aarch64-unknown-linux-musl.tar.xz" \
-    && tar -xf weaver.tar.xz \
-    && find . -maxdepth 3 -type f -name weaver -exec cp {} /w/weaver \; \
-    && chmod +x /w/weaver
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64|x86_64) arch=x86_64 ;; \
+      arm64|aarch64) arch=aarch64 ;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH:-unset}" >&2; exit 2 ;; \
+    esac; \
+    ver="${WEAVER_VERSION:-$(sed -n 's/^WEAVER_VERSION=//p' /w/VERSIONS.env | head -n1)}"; \
+    [ -n "$ver" ] || { echo "WEAVER_VERSION unresolved" >&2; exit 2; }; \
+    target="${arch}-unknown-linux-musl"; \
+    key="WEAVER_SHA256_$(printf '%s' "$target" | tr '-' '_')"; \
+    sha="$(sed -n "s/^${key}=//p" /w/VERSIONS.env | head -n1)"; \
+    curl -fL -o weaver.tar.xz \
+      "https://github.com/open-telemetry/weaver/releases/download/v${ver}/weaver-${target}.tar.xz"; \
+    if [ -n "$sha" ]; then \
+      echo "${sha}  weaver.tar.xz" | sha256sum -c -; \
+    else \
+      echo "WARNING: ${key} empty in VERSIONS.env; archive checksum NOT verified" >&2; \
+    fi; \
+    tar -xf weaver.tar.xz; \
+    find . -maxdepth 3 -type f -name weaver -exec cp {} /w/weaver \; ; \
+    chmod +x /w/weaver
+
+# Registry bootstrap: use the checkout's registry/model when present (the
+# bracket glob lets BuildKit accept an absent dir); otherwise clone the
+# semconv tag pinned by SEMCONV_TAG in VERSIONS.env (override: --build-arg
+# SEMCONV_TAG=vX.Y.Z). registry/ is gitignored, so fresh checkouts take the
+# clone path.
+FROM debian:bookworm-slim AS registry
+ARG SEMCONV_TAG=
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY weaver-toolkit/VERSIONS.env /w/VERSIONS.env
+COPY registry/mode[l]/ /local/model/
+RUN set -eu; \
+    if [ -n "$(ls -A /local/model 2>/dev/null)" ]; then \
+      mkdir -p /out && cp -r /local/model /out/model; \
+    else \
+      tag="${SEMCONV_TAG:-$(sed -n 's/^SEMCONV_TAG=//p' /w/VERSIONS.env | head -n1)}"; \
+      [ -n "$tag" ] || { echo "SEMCONV_TAG unresolved" >&2; exit 2; }; \
+      git clone --depth 1 --branch "$tag" https://github.com/open-telemetry/semantic-conventions.git /sc; \
+      mkdir -p /out && cp -r /sc/model /out/model; \
+    fi
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -u 65532 -M -s /usr/sbin/nologin weaver
 COPY --from=fetch /w/weaver /usr/local/bin/weaver
-COPY registry/model /registry/model
+COPY --from=registry /out/model /registry/model
 WORKDIR /
 USER 65532
 EXPOSE 4319 4321

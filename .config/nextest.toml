@@ -3,6 +3,8 @@
 #
 # **Configuration Precedence**: This file (`.config/nextest.toml`) takes precedence over `nextest.toml` in workspace root
 # When updating timeouts, update THIS file, not `nextest.toml` in root directory
+# (the root file is an inert comment-only pointer to this one).
+# Per-test overrides use filterset regex `test(/pattern/)`; patterns are substring-matched.
 
 [profile.default]
 # Fast profile for unit tests (5s timeout for SLA compliance with test framework overhead)
@@ -40,20 +42,20 @@ failure-output = "immediate"
 # Configuration precedence: `.config/nextest.toml` takes precedence over `nextest.toml` in root
 [[profile.default.overrides]]
 # Match all tests in weaver_integration test file
-filter = 'test(weaver_integration)'
+filter = 'test(/weaver_integration/)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 # NATO census/trial courts exceed the 5s fast-tier SLA by design
 # (N06 full disassembly census; entropy live trial generation with
 # operational keys). 60s per test, still tier-1 green.
 [[profile.default.overrides]]
-filter = 'test(n06_branchless_disasm_census) or test(live_generate_trials_succeed_with_operational_keys) or test(test_check_docker_available_timeout_prevents_hang) or test(dossier_admits_real_court_run_receipts) or test(metric_injected_post_record_is_refused_at_root_time) or test(n05_positive_control_detects_leak_smoke)'
+filter = 'test(/n06_branchless_disasm_census|live_generate_trials_succeed_with_operational_keys|test_check_docker_available_timeout_prevents_hang|dossier_admits_real_court_run_receipts|metric_injected_post_record_is_refused_at_root_time|n05_positive_control_detects_leak_smoke/)'
 slow-timeout = { period = "60s", terminate-after = 1 }
 
 # Assurance integration suites (just test-assurance-integration): the NATO
 # registry sweep runs all 20 courts and takes ~60s by design.
 [[profile.default.overrides]]
-filter = 'test(registry_sweep_runs_all_twenty_and_matches_real_receipts)'
+filter = 'test(/registry_sweep_runs_all_twenty_and_matches_real_receipts/)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 [profile.integration]
@@ -61,8 +63,10 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 # Used for testcontainers tests that require Docker
 slow-timeout = { period = "30s", terminate-after = 1 }
 
-# Global timeout: 60 seconds for integration test suite
-global-timeout = "60s"
+# Global timeout: 300 seconds for integration test suite. Must stay >= the
+# largest per-test override (120s weaver_integration / registry sweep) and
+# >= the default profile's 180s, otherwise the suite cap pre-empts per-test budgets.
+global-timeout = "300s"
 
 # Retry configuration (disabled for deterministic results)
 retries = 0
@@ -83,5 +87,5 @@ failure-output = "immediate"
 # matches the "60s plain-harness leg" contract in
 # docs/features/TIMEOUT_ENFORCEMENT.md.
 [[profile.default.overrides]]
-filter = 'test(star_toml_e2e)'
+filter = 'test(/star_toml_e2e/)'
 slow-timeout = { period = "60s", terminate-after = 1 }

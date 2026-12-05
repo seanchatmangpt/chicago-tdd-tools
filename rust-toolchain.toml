@@ -3,6 +3,13 @@
 # pedantic/nursery behavior is nightly-sensitive); CI (dtolnay stable/beta)
 # intentionally runs the broader channel matrix. Both must stay green —
 # a lint that passes only on one channel is a finding.
+# CI workflows override this channel via explicit toolchain inputs:
+#   ci.yml                      toolchain: ${{ matrix.rust }} (channel matrix)
+#   ggen-standards.yml          nightly-2026-06-22
+#   combinatorial-maximalism.yml nightly-2026-06-22 (also `cargo +`/`rustc +` invocations)
+#   nightly.yml                 floating nightly
+# AGENTS.md documents nightly-2026-06-22 as used only for the explicit
+# `rustc +nightly-2026-06-22` combinatorial-plan command.
 channel = "nightly-2026-04-15"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

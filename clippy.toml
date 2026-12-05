@@ -6,4 +6,8 @@ msrv = "1.90"
 avoid-breaking-exported-api = false
 
 # Poka-Yoke specific lint configurations
-# Encourage type-level prevention over runtime checks
+# Encourage type-level prevention over runtime checks.
+# No disallowed-methods entries: the fixed-sleep ban (tests poll observables; lib sleeps
+# need a SLEEP-CLASS annotation) is enforced by a sleep gate, not clippy, because clippy
+# cannot distinguish annotated scheduling sleeps from coordination sleeps and a blanket
+# entry would fail legitimate sites. Unwrap/expect/panic bans live in Cargo.toml [lints].

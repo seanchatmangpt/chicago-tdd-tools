@@ -1,0 +1,12 @@
+.git
+target/
+**/target/
+node_modules/
+**/node_modules/
+*.wasm
+**/*.wasm
+# registry/ is gitignored locally; Dockerfile.weaver needs only registry/model
+# (and fetches it when absent).
+registry/*
+!registry/model
+!registry/model/**

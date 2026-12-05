@@ -12,14 +12,23 @@
 #
 # Override via env vars / .env: WEAVER_IMAGE to point at a pre-built image
 # instead of building locally, WEAVER_GRPC_PORT / WEAVER_ADMIN_PORT to remap
-# host ports, WEAVER_REGISTRY_DIR to point the build context at a different
-# semantic-convention registry checkout.
+# host ports.
+#
+# WEAVER_BUILD_CONTEXT (default `..`, the chicago-tdd-tools repo root relative
+# to this file): directory used as the docker build context. Consumers that
+# vendor this toolkit must point it at a directory containing
+# weaver-toolkit/VERSIONS.env and (optionally) registry/model; when
+# registry/model is absent, Dockerfile.weaver fetches the semconv tag pinned
+# by SEMCONV_TAG in VERSIONS.env. WEAVER_DOCKERFILE selects the Dockerfile
+# (relative to the context). The root .dockerignore trims the context.
 
 services:
   weaver-live-check:
     image: ${WEAVER_IMAGE:-chicago-tdd-tools/weaver-live-check:local}
     build:
-      context: ${WEAVER_BUILD_CONTEXT:-.}
+      # Default context is the repo root (parent of weaver-toolkit/) because
+      # Dockerfile.weaver COPYs registry/model and weaver-toolkit/VERSIONS.env.
+      context: ${WEAVER_BUILD_CONTEXT:-..}
       dockerfile: ${WEAVER_DOCKERFILE:-Dockerfile.weaver}
     ports:
       # Host side is configurable; container always listens on 4319/4321 to
