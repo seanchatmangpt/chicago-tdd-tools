@@ -104,15 +104,18 @@ impl Default for FixtureMetadata {
 /// # Examples
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::core::fixture::TestFixture;
 ///
-/// let mut fixture = TestFixture::new().unwrap();
+/// let mut fixture = TestFixture::new()?;
 ///
 /// {
 ///     let _scope = fixture.with_scoped_metadata("phase", "arrange");
 ///     // Metadata is active here
 /// }
 /// // Metadata automatically removed when scope ends
+/// # Ok(())
+/// # }
 /// ```
 pub struct ScopedMetadata<'a, T> {
     fixture: &'a mut TestFixture<T>,
@@ -155,9 +158,12 @@ impl<T> Drop for ScopedMetadata<'_, T> {
 ///     }
 /// }
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let provider = MyProvider;
-/// let fixture = provider.create_fixture().unwrap();
+/// let fixture = provider.create_fixture()?;
 /// assert_eq!(*fixture.inner(), "hello");
+/// # Ok(())
+/// # }
 /// ```
 pub trait FixtureProvider {
     /// The fixture type with a lifetime parameter
@@ -186,15 +192,18 @@ pub trait FixtureProvider {
 /// # Examples
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::core::fixture::TestFixture;
 ///
 /// // Create a default empty fixture
-/// let fixture = TestFixture::new().unwrap();
+/// let fixture = TestFixture::new()?;
 /// assert!(fixture.test_counter() < u64::MAX);
 ///
 /// // Create a fixture with custom data
 /// let fixture_with_data = TestFixture::with_data(42);
 /// assert_eq!(*fixture_with_data.inner(), 42);
+/// # Ok(())
+/// # }
 /// ```
 pub struct TestFixture<T: ?Sized = ()> {
     /// Inner fixture data
@@ -309,11 +318,14 @@ impl<T> TestFixture<T> {
     /// # Example
     ///
     /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use chicago_tdd_tools::core::fixture::TestFixture;
     ///
-    /// let fixture = TestFixture::new().unwrap();
+    /// let fixture = TestFixture::new()?;
     /// let metadata = fixture.metadata_ref();
     /// let created_at = metadata.created_at();
+    /// # Ok(())
+    /// # }
     /// ```
     #[must_use]
     pub const fn metadata_ref(&self) -> &FixtureMetadata {
@@ -327,13 +339,16 @@ impl<T> TestFixture<T> {
     /// # Example
     ///
     /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use chicago_tdd_tools::core::fixture::TestFixture;
     /// use std::collections::HashMap;
     ///
-    /// let mut fixture = TestFixture::new().unwrap();
+    /// let mut fixture = TestFixture::new()?;
     /// let mut state = HashMap::new();
     /// state.insert("key".to_string(), "value".to_string());
     /// fixture.metadata_mut().capture_snapshot(state);
+    /// # Ok(())
+    /// # }
     /// ```
     pub const fn metadata_mut(&mut self) -> &mut FixtureMetadata {
         &mut self.fixture_metadata
@@ -346,9 +361,10 @@ impl<T> TestFixture<T> {
     /// # Example
     ///
     /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use chicago_tdd_tools::core::fixture::TestFixture;
     ///
-    /// let mut fixture = TestFixture::<()>::new().unwrap();
+    /// let mut fixture = TestFixture::<()>::new()?;
     ///
     /// {
     ///     let _scope = fixture.with_scoped_metadata("phase", "arrange");
@@ -356,6 +372,8 @@ impl<T> TestFixture<T> {
     /// }
     /// // Metadata automatically removed when scope ends
     /// assert_eq!(fixture.get_metadata("phase"), None);
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn with_scoped_metadata(
         &mut self,
@@ -379,8 +397,9 @@ impl FixtureProvider for () {
 impl Default for TestFixture<()> {
     fn default() -> Self {
         // Default implementation should not fail - use unwrap_or_else with panic
-        #[allow(clippy::expect_used, clippy::panic)]
-        // Default impl - panic is appropriate if fixture creation fails
+        #[allow(clippy::panic)]
+        // JUSTIFICATION: Default::default cannot return Result; fixture creation is
+        // infallible today, so a panic here signals a broken invariant
         Self::new().unwrap_or_else(|e| panic!("Failed to create default fixture: {e}"))
     }
 }

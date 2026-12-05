@@ -72,6 +72,12 @@ pub enum FixtureBridgeError {
         /// Its 0-based position in the timestamp-sorted trace.
         position: usize,
     },
+    /// A declared activity's DFS atom index does not fit the `u8` tid byte
+    /// below the reserved undeclared sentinel `0xFF` (index >= 255).
+    ActivityIndexOverflow {
+        /// The unaddressable DFS atom index.
+        index: usize,
+    },
     /// The fixture declared no events; an empty session stream is refused
     /// downstream by [`ConformanceSession::attach_stream`](crate::conformance::session::ConformanceSession::attach_stream), so it is refused
     /// here too rather than handed on vacuously.
@@ -99,6 +105,12 @@ impl core::fmt::Display for FixtureBridgeError {
             Self::UnknownActivity { name, position } => {
                 write!(f, "unknown activity {name:?} at trace position {position}")
             }
+            Self::ActivityIndexOverflow { index } => {
+                write!(
+                    f,
+                    "activity DFS index {index} is not addressable (tid byte max 254; 0xFF reserved)"
+                )
+            }
             Self::EmptyTrace => write!(f, "fixture declares no ocel:events"),
             Self::TraceTooLong { len } => {
                 write!(f, "trace length {len} exceeds the 255-event session tick-byte budget")
@@ -108,6 +120,19 @@ impl core::fmt::Display for FixtureBridgeError {
 }
 
 impl std::error::Error for FixtureBridgeError {}
+
+/// Reserved tid byte meaning "undeclared activity" (relaxed mapper sentinel).
+/// No declared atom may be assigned this index.
+pub const UNDECLARED_TID: u8 = 0xFF;
+
+/// Encode a DFS atom index as a tid byte. Indices that would overlap the tick
+/// byte, or collide with the reserved [`UNDECLARED_TID`], are refused.
+fn addressable_tid(index: usize) -> Result<u64, FixtureBridgeError> {
+    match u8::try_from(index) {
+        Ok(tid) if tid != UNDECLARED_TID => Ok(u64::from(tid)),
+        _ => Err(FixtureBridgeError::ActivityIndexOverflow { index }),
+    }
+}
 
 /// One normalized event on the way to the word packer.
 struct NamedEvent {
@@ -262,52 +287,43 @@ pub fn session_words_for_atoms(
             .iter()
             .position(|a| a == name)
             .ok_or_else(|| FixtureBridgeError::UnknownActivity { name: name.clone(), position })?;
-        // JUSTIFICATION: tid_index < atoms.len() <= 256 enforced by the
-        // session's MAX_ATOMS gate; narrowing is total.
-        #[allow(clippy::cast_possible_truncation)]
-        let tid = tid_index as u64;
+        let tid = addressable_tid(tid_index)?;
         tick = tick.wrapping_add(1);
-        // JUSTIFICATION: tick is u8; widening is total.
-        #[allow(clippy::cast_possible_truncation)]
-        let word = tid | (u64::from(tick) << 8);
-        words.push(word);
+        words.push(tid | (u64::from(tick) << 8));
     }
     Ok(words)
 }
 
 /// Relaxed E-M14 variant: a name outside the atom sequence encodes the
-/// non-declared activity byte `0xFF`.
+/// non-declared activity byte `0xFF` ([`UNDECLARED_TID`]).
 ///
 /// The net itself reports the divergence as `Undeclared` — the vocabulary
 /// divergence stays loud at the NET, not at the mapper. Used by the phase-7
-/// divergence court.
+/// divergence court. A *declared* atom whose index is not addressable
+/// (index >= 255, since `0xFF` is reserved) is still refused, never folded
+/// onto the undeclared sentinel.
 ///
 /// # Errors
 ///
-/// Currently infallible for streams of at most 255 events (the session tick
-/// byte law); longer streams wrap ticks at the u8 boundary exactly as the
-/// session's own mod-256 tick law does.
-#[must_use]
-pub fn session_words_for_atoms_relaxed(names: &[String], atoms: &[String]) -> Vec<u64> {
+/// [`FixtureBridgeError::ActivityIndexOverflow`] when a declared atom's DFS
+/// index cannot be encoded below the reserved `0xFF` byte. Streams longer
+/// than 255 events wrap ticks at the u8 boundary exactly as the session's
+/// own mod-256 tick law does.
+pub fn session_words_for_atoms_relaxed(
+    names: &[String],
+    atoms: &[String],
+) -> Result<Vec<u64>, FixtureBridgeError> {
     let mut tick: u8 = 0;
-    names
-        .iter()
-        .map(|name| {
-            // JUSTIFICATION: tid < 256 (atom sequence) or literal 0xFF;
-            // narrowing is total.
-            #[allow(clippy::cast_possible_truncation)]
-            let tid = atoms.iter().position(|a| a == name).map_or(0xFF_u64, |tid_index| {
-                #[allow(clippy::cast_possible_truncation)]
-                let tid = tid_index as u64;
-                tid
-            });
-            tick = tick.wrapping_add(1);
-            // JUSTIFICATION: tick is u8; widening is total.
-            #[allow(clippy::cast_possible_truncation)]
-            let word = tid | (u64::from(tick) << 8);
-            word
-        })
-        .collect()
+    let mut words = Vec::with_capacity(names.len());
+    for name in names {
+        let tid = match atoms.iter().position(|a| a == name) {
+            Some(index) => addressable_tid(index)?,
+            None => u64::from(UNDECLARED_TID),
+        };
+        tick = tick.wrapping_add(1);
+        words.push(tid | (u64::from(tick) << 8));
+    }
+    Ok(words)
 }
 
 /// Deterministic activity-name stream of a landed fixture.
@@ -354,15 +370,9 @@ fn words_from_named_events(
             atom_names.iter().position(|name| name == &event.activity).ok_or_else(|| {
                 FixtureBridgeError::UnknownActivity { name: event.activity.clone(), position }
             })?;
-        // JUSTIFICATION: tid_index < atom count <= u8::MAX + 1 enforced by
-        // the session's MAX_ATOMS gate; the usize -> u8 narrowing is total.
-        #[allow(clippy::cast_possible_truncation)]
-        let tid = tid_index as u64;
+        let tid = addressable_tid(tid_index)?;
         tick = tick.wrapping_add(1);
-        // JUSTIFICATION: tick is a u8 already; widening is total.
-        #[allow(clippy::cast_possible_truncation)]
-        let word = tid | (u64::from(tick) << 8);
-        words.push(word);
+        words.push(tid | (u64::from(tick) << 8));
     }
     Ok(words)
 }
@@ -621,7 +631,10 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let words = session_words_for_atoms_relaxed(&names, &atoms);
+        let words = match session_words_for_atoms_relaxed(&names, &atoms) {
+            Ok(words) => words,
+            Err(e) => panic!("relaxed mapper refused: {e}"),
+        };
         assert_eq!(words.len(), 4, "one word per name, nothing partial dropped");
         assert_eq!(word_tid(words[0]), 0, "declared name keeps its DFS tid");
         assert_eq!(word_tid(words[1]), 0xFF, "undeclared name encodes 0xFF");
@@ -630,5 +643,21 @@ mod tests {
         for (i, word) in words.iter().enumerate() {
             assert_eq!(word_tick(*word), (i + 1) as u8, "tick law at {i}");
         }
+    }
+
+    /// Index 254 is the last addressable atom; 255 (the reserved 0xFF
+    /// sentinel) and beyond are refused identically by strict and relaxed.
+    #[test]
+    fn atom_index_255_is_refused_by_both_mappers() {
+        let atoms: Vec<String> = (0..300).map(|i| format!("a{i}")).collect();
+        let ok = vec!["a254".to_string()];
+        let bad = vec!["a255".to_string()];
+        let far = vec!["a299".to_string()];
+        assert_eq!(session_words_for_atoms(&ok, &atoms).map(|w| word_tid(w[0])), Ok(254));
+        let expect = |i| Err(FixtureBridgeError::ActivityIndexOverflow { index: i });
+        assert_eq!(session_words_for_atoms(&bad, &atoms), expect(255));
+        assert_eq!(session_words_for_atoms(&far, &atoms), expect(299));
+        assert_eq!(session_words_for_atoms_relaxed(&bad, &atoms), expect(255));
+        assert_eq!(session_words_for_atoms_relaxed(&far, &atoms), expect(299));
     }
 }

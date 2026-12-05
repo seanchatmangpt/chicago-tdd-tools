@@ -79,6 +79,10 @@ use crate::observability::receipt::Blake3ReceiptEntry;
 /// (16-byte header + body-relative offset 204).
 const NAME_ABS: usize = 220;
 
+/// Maximum court id length in bytes accepted by [`DossierBuilder::add_court`].
+/// Keeps the `u32` length prefix in the leaf hash far from overflow.
+pub const MAX_COURT_ID_LEN: usize = 255;
+
 /// The court identity of a receipt: its validated `name` field, decoded from
 /// the encoded record (NUL-stripped UTF-8).
 #[must_use]
@@ -215,6 +219,8 @@ impl DossierBuilder {
     /// Add a court leaf.
     ///
     /// # Errors
+    /// - [`DossierError::CourtIdTooLong`] if `court_id` exceeds
+    ///   [`MAX_COURT_ID_LEN`] bytes.
     /// - [`DossierError::DuplicateCourt`] if this `court_id` was already added.
     pub fn add_court(
         &mut self,
@@ -222,6 +228,9 @@ impl DossierBuilder {
         head: [u8; 32],
     ) -> Result<(), DossierError> {
         let court_id = court_id.into();
+        if court_id.len() > MAX_COURT_ID_LEN {
+            return Err(DossierError::CourtIdTooLong);
+        }
         if self.courts.iter().any(|(id, _)| id == &court_id) {
             return Err(DossierError::DuplicateCourt(court_id));
         }
@@ -315,7 +324,7 @@ impl DossierBuilder {
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ledger"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ledger::receipt::{CourtOutcome, CourtReceiptV1, ReceiptMetrics, ThermalClass};
@@ -557,6 +566,18 @@ mod tests {
         let mut expected = DossierBuilder::new();
         expected.add_court("dup", head(1)).expect("ok");
         assert_eq!(b.seal(), expected.seal(), "original leaf survives a refused add");
+    }
+
+    #[test]
+    fn court_id_over_cap_is_rejected_and_cap_is_accepted() {
+        let mut b = DossierBuilder::new();
+        let at_cap = "a".repeat(MAX_COURT_ID_LEN);
+        b.add_court(at_cap, head(1)).expect("id at cap is lawful");
+        let over = "b".repeat(MAX_COURT_ID_LEN + 1);
+        assert_eq!(b.add_court(over, head(2)), Err(DossierError::CourtIdTooLong));
+        let mut expected = DossierBuilder::new();
+        expected.add_court("a".repeat(MAX_COURT_ID_LEN), head(1)).expect("ok");
+        assert_eq!(b.seal(), expected.seal(), "refused add leaves no leaf");
     }
 
     #[test]

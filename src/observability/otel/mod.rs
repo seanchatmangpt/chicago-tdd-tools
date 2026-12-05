@@ -101,7 +101,7 @@ impl SpanValidator {
         }
 
         // Validate span name is not empty
-        if span.name.is_empty() {
+        if span.name.trim().is_empty() {
             return Err(OtelValidationError::SpanValidationFailed(
                 "Span name cannot be empty".to_string(),
             ));
@@ -197,12 +197,8 @@ impl MetricValidator {
 
         // Validate metric value is valid
         match &metric.value {
-            crate::observability::otel::types::MetricValue::Counter(count) => {
-                if *count == 0 && metric.name.contains("error") {
-                    // Error counters should be > 0 if metric name suggests errors
-                    // This is informational, not an error
-                }
-            }
+            // Any u64 is a valid counter value.
+            crate::observability::otel::types::MetricValue::Counter(_) => {}
             crate::observability::otel::types::MetricValue::Gauge(value) => {
                 if value.is_nan() || value.is_infinite() {
                     return Err(OtelValidationError::MetricValidationFailed(format!(
@@ -598,5 +594,136 @@ mod tests {
         };
 
         assert!(validator.validate(&metric).is_err());
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_span_validator_whitespace_name_rejected() {
+        let validator = SpanValidator::new();
+        let span = test_helpers::create_test_span("   ");
+        assert!(
+            matches!(validator.validate(&span), Err(OtelValidationError::SpanValidationFailed(_))),
+            "whitespace-only name must be rejected"
+        );
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_span_validator_required_attributes_round_trip() {
+        use crate::observability::otel::types::Attributes;
+
+        let validator = SpanValidator::new()
+            .with_required_attributes(vec!["service.name".to_string(), "http.method".to_string()]);
+
+        let mut attrs = Attributes::new();
+        attrs.insert("service.name".to_string(), "svc".to_string());
+        let missing = test_helpers::create_test_span_with_attributes("op", attrs.clone());
+        assert!(
+            matches!(
+                validator.validate(&missing),
+                Err(OtelValidationError::MissingAttribute(ref a)) if a == "http.method"
+            ),
+            "missing attribute must be named in the error"
+        );
+
+        attrs.insert("http.method".to_string(), "GET".to_string());
+        let complete = test_helpers::create_test_span_with_attributes("op", attrs);
+        assert!(validator.validate(&complete).is_ok(), "complete span must pass");
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_span_validator_disabled_zero_id_check_allows_zero_span_id() {
+        let validator = SpanValidator::new().with_non_zero_id_validation(false);
+        let span = Span::new_completed(
+            SpanContext::root(TraceId(1), SpanId(0), 1),
+            "op".to_string(),
+            1,
+            2,
+            Default::default(),
+            Vec::new(),
+            SpanStatus::Ok,
+        );
+        assert!(span.is_ok_and(|s| validator.validate(&s).is_ok()));
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_validate_spans_reports_index_of_bad_span() {
+        let validator = SpanValidator::new();
+        let good = test_helpers::create_test_span("good");
+        let bad = test_helpers::create_test_span("");
+        assert!(validator.validate_spans(std::slice::from_ref(&good)).is_ok());
+        let err = validator.validate_spans(&[good, bad]).err();
+        assert!(
+            err.is_some_and(|e| e.to_string().contains("index 1")),
+            "error must name the bad span's index"
+        );
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_metric_validator_gauge_and_histogram_edges() {
+        use crate::observability::otel::types::MetricValue;
+
+        let validator = MetricValidator::new();
+        let mut metric = test_helpers::create_test_metric("m", 1);
+
+        metric.value = MetricValue::Gauge(f64::NAN);
+        assert!(validator.validate(&metric).is_err(), "NaN gauge rejected");
+        metric.value = MetricValue::Gauge(f64::INFINITY);
+        assert!(validator.validate(&metric).is_err(), "infinite gauge rejected");
+        metric.value = MetricValue::Gauge(2.5);
+        assert!(validator.validate(&metric).is_ok(), "finite gauge accepted");
+        metric.value = MetricValue::Histogram(Vec::new());
+        assert!(validator.validate(&metric).is_err(), "empty histogram rejected");
+        metric.value = MetricValue::Histogram(vec![1, 2]);
+        assert!(validator.validate(&metric).is_ok(), "non-empty histogram accepted");
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_metric_validator_required_attributes() {
+        use crate::observability::otel::types::Attributes;
+
+        let validator = MetricValidator::new().with_required_attributes(vec!["unit".to_string()]);
+        let bare = test_helpers::create_test_metric("m", 1);
+        assert!(matches!(
+            validator.validate(&bare),
+            Err(OtelValidationError::MissingAttribute(ref a)) if a == "unit"
+        ));
+
+        let mut attrs = Attributes::new();
+        attrs.insert("unit".to_string(), "ms".to_string());
+        let full = test_helpers::create_test_metric_with_attributes("m", 1, attrs);
+        assert!(validator.validate(&full).is_ok());
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_otel_test_helper_round_trip() {
+        let helper = OtelTestHelper::new();
+        let spans = vec![test_helpers::create_test_span("a"), test_helpers::create_test_span("b")];
+        let ids = helper.validate_tracer_spans(&spans);
+        assert!(ids.is_ok_and(|v| v == vec![SpanId(67890), SpanId(67890)]));
+
+        let metrics = vec![
+            test_helpers::create_test_metric("m1", 1),
+            test_helpers::create_test_metric("m2", 2),
+        ];
+        let names = helper.validate_tracer_metrics(&metrics);
+        assert!(names.is_ok_and(|v| v == vec!["m1".to_string(), "m2".to_string()]));
+        helper.assert_spans_valid(&spans);
+        helper.assert_metrics_valid(&metrics);
+
+        let bad = vec![test_helpers::create_test_metric("", 1)];
+        assert!(helper.validate_tracer_metrics(&bad).is_err(), "bad metric must be refused");
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    #[should_panic(expected = "Span validation failed")]
+    fn test_assert_spans_valid_panics_on_invalid_span() {
+        OtelTestHelper::new().assert_spans_valid(&[test_helpers::create_test_span("")]);
     }
 }

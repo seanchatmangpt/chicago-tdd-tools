@@ -88,80 +88,128 @@ pub fn import_ocel_json(json: &str) -> Result<OcelLog, ImportError> {
 
     let mut log = OcelLog::new();
 
-    if let Some(objects) = doc.get("ocel:objects").and_then(Value::as_object) {
-        for (id, obj) in objects {
-            for required in REQUIRED_OBJECT_FIELDS {
-                if obj.get(required).is_none() || obj.get(required) == Some(&Value::Null) {
-                    return Err(ImportError::MissingField { field: required, subject: id.clone() });
-                }
+    // Fail closed on wrong-shape containers: a present, non-null `ocel:events` /
+    // `ocel:objects` that is not a JSON object must not be silently skipped.
+    for container in ["ocel:events", "ocel:objects"] {
+        match doc.get(container) {
+            None | Some(Value::Null | Value::Object(_)) => {}
+            Some(_) => {
+                return Err(ImportError::MissingField {
+                    field: if container == "ocel:events" { "ocel:events" } else { "ocel:objects" },
+                    subject: "<document>".to_string(),
+                })
             }
-            let object_type: TestObjectType =
-                deserialize_field(obj.get("ocel:type"), "ocel:type", id)?;
-            let attributes: std::collections::HashMap<String, Value> = match obj.get("ocel:ovmap") {
-                Some(Value::Object(map)) => map.clone().into_iter().collect(),
-                Some(_) => {
-                    return Err(ImportError::MissingField {
-                        field: "ocel:ovmap",
-                        subject: id.clone(),
-                    })
-                }
-                None => std::collections::HashMap::new(),
-            };
-            log.objects
-                .insert(id.clone(), super::types::TestObject { object_type, attributes });
         }
+    }
+
+    if let Some(objects) = doc.get("ocel:objects").and_then(Value::as_object) {
+        parse_ocel_objects(objects, &mut log)?;
     }
 
     if let Some(events) = doc.get("ocel:events").and_then(Value::as_object) {
-        for (id, event) in events {
-            for required in REQUIRED_EVENT_FIELDS {
-                if event.get(required).is_none() || event.get(required) == Some(&Value::Null) {
-                    return Err(ImportError::MissingField { field: required, subject: id.clone() });
-                }
-            }
-            let activity: super::types::TestActivity =
-                deserialize_field(event.get("ocel:activity"), "ocel:activity", id)?;
-            let timestamp_ns: u64 =
-                deserialize_field(event.get("ocel:timestamp"), "ocel:timestamp", id)?;
-            let case_id = event
-                .get("ocel:caseId")
-                .and_then(Value::as_str)
-                .map_or_else(|| id.clone(), str::to_owned);
-            let objects: Vec<(String, TestObjectType)> = event
-                .get("ocel:objectTypes")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|entry| {
-                            let obj = entry.as_object()?;
-                            let oid = obj.get("id")?.as_str()?.to_owned();
-                            let oty: TestObjectType =
-                                serde_json::from_value(obj.get("type")?.clone()).ok()?;
-                            Some((oid, oty))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let attributes: std::collections::HashMap<String, Value> = event
-                .get("ocel:attributes")
-                .and_then(Value::as_object)
-                .map(|map| map.clone().into_iter().collect())
-                .unwrap_or_default();
-            log.events.insert(
-                id.clone(),
-                TestOcelEvent {
-                    event_id: id.clone(),
-                    case_id,
-                    activity,
-                    timestamp_ns,
-                    objects,
-                    attributes,
-                },
-            );
-        }
+        parse_ocel_events(events, &mut log)?;
     }
 
     Ok(log)
+}
+
+fn parse_ocel_objects(
+    objects: &serde_json::Map<String, Value>,
+    log: &mut OcelLog,
+) -> Result<(), ImportError> {
+    for (id, obj) in objects {
+        for required in REQUIRED_OBJECT_FIELDS {
+            if obj.get(required).is_none() || obj.get(required) == Some(&Value::Null) {
+                return Err(ImportError::MissingField { field: required, subject: id.clone() });
+            }
+        }
+        let object_type: TestObjectType = deserialize_field(obj.get("ocel:type"), "ocel:type", id)?;
+        let attributes: std::collections::HashMap<String, Value> = match obj.get("ocel:ovmap") {
+            Some(Value::Object(map)) => map.clone().into_iter().collect(),
+            Some(_) => {
+                return Err(ImportError::MissingField { field: "ocel:ovmap", subject: id.clone() })
+            }
+            None => std::collections::HashMap::new(),
+        };
+        log.objects
+            .insert(id.clone(), super::types::TestObject { object_type, attributes });
+    }
+    Ok(())
+}
+
+fn parse_ocel_events(
+    events: &serde_json::Map<String, Value>,
+    log: &mut OcelLog,
+) -> Result<(), ImportError> {
+    for (id, event) in events {
+        for required in REQUIRED_EVENT_FIELDS {
+            if event.get(required).is_none() || event.get(required) == Some(&Value::Null) {
+                return Err(ImportError::MissingField { field: required, subject: id.clone() });
+            }
+        }
+        let activity: super::types::TestActivity =
+            deserialize_field(event.get("ocel:activity"), "ocel:activity", id)?;
+        let timestamp_ns: u64 =
+            deserialize_field(event.get("ocel:timestamp"), "ocel:timestamp", id)?;
+        let case_id = match event.get("ocel:caseId") {
+            None | Some(Value::Null) => id.clone(),
+            Some(Value::String(s)) => s.clone(),
+            Some(_) => {
+                return Err(ImportError::MissingField { field: "ocel:caseId", subject: id.clone() })
+            }
+        };
+        let objects = parse_event_object_types(event.get("ocel:objectTypes"), id)?;
+        let attributes: std::collections::HashMap<String, Value> =
+            match event.get("ocel:attributes") {
+                None | Some(Value::Null) => std::collections::HashMap::new(),
+                Some(Value::Object(map)) => map.clone().into_iter().collect(),
+                Some(_) => {
+                    return Err(ImportError::MissingField {
+                        field: "ocel:attributes",
+                        subject: id.clone(),
+                    })
+                }
+            };
+        log.events.insert(
+            id.clone(),
+            TestOcelEvent {
+                event_id: id.clone(),
+                case_id,
+                activity,
+                timestamp_ns,
+                objects,
+                attributes,
+            },
+        );
+    }
+    Ok(())
+}
+
+fn parse_event_object_types(
+    value: Option<&Value>,
+    id: &str,
+) -> Result<Vec<(String, TestObjectType)>, ImportError> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for entry in arr {
+                let bad = || ImportError::MissingField {
+                    field: "ocel:objectTypes",
+                    subject: id.to_string(),
+                };
+                let obj = entry.as_object().ok_or_else(bad)?;
+                let oid = obj.get("id").and_then(Value::as_str).ok_or_else(bad)?;
+                let oty: TestObjectType =
+                    deserialize_field(obj.get("type"), "ocel:objectTypes", id)?;
+                out.push((oid.to_owned(), oty));
+            }
+            Ok(out)
+        }
+        Some(_) => {
+            Err(ImportError::MissingField { field: "ocel:objectTypes", subject: id.to_string() })
+        }
+    }
 }
 
 /// Deserialize a `serde_json` field value into `T` with a typed refusal on
@@ -311,6 +359,26 @@ mod tests {
             ImportError::MissingField { field: "ocel:type", subject }
                 if subject == "o1"
         ));
+    }
+
+    #[test]
+    fn refuses_non_object_events_container() {
+        let json = r#"{"ocel:version": "2.0", "ocel:events": [1, 2]}"#;
+        let err = import_ocel_json(json).unwrap_err();
+        assert!(matches!(
+            err,
+            ImportError::MissingField { field: "ocel:events", subject } if subject == "<document>"
+        ));
+        // Positive control: same document with an object container imports.
+        let ok = r#"{"ocel:version": "2.0", "ocel:events": {}}"#;
+        assert_eq!(import_ocel_json(ok).unwrap().events.len(), 0);
+    }
+
+    #[test]
+    fn refuses_non_object_objects_container() {
+        let json = r#"{"ocel:version": "2.0", "ocel:objects": "nope"}"#;
+        let err = import_ocel_json(json).unwrap_err();
+        assert!(matches!(err, ImportError::MissingField { field: "ocel:objects", .. }));
     }
 
     #[test]

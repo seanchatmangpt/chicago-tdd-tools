@@ -7,9 +7,9 @@ use std::path::Path;
 
 /// Adversarial file corruption helpers for fail-closed testing.
 ///
-/// W27 probe scoping: `write_garbage`/`bit_flip`/`corrupt_json` write corrupted bytes; `remove` DELETES the path (no write) and `truncate` writes empty — the original all-methods claim was overbroad so that
-/// error-handling paths in the system under test are exercised with genuine
-/// bad inputs.
+/// `write_garbage`/`bit_flip`/`corrupt_json` write corrupted bytes; `remove` deletes the
+/// path (no write) and `truncate` writes an empty file. Each exercises error-handling paths
+/// in the system under test with genuine bad inputs.
 pub struct SabotageFixture;
 
 impl SabotageFixture {

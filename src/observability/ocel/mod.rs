@@ -22,6 +22,8 @@ pub use collector::OcelCollector;
 pub use types::*;
 
 // --- v26.10.11 assurance: OCEL 2.0 ingestion bridge (word packing + import) ---
+#[cfg(feature = "ocel-ingest-json")]
+pub mod export;
 #[cfg(feature = "ocel-ingest")]
 pub mod idmap_bridge;
 #[cfg(feature = "ocel-ingest-json")]

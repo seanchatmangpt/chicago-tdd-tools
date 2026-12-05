@@ -21,7 +21,35 @@
 use crate::core::config::poka_yoke::{BoundedTimeout, PositiveU32, PositiveUsize};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Maximum accepted config file size: 1 MiB.
+pub(crate) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Read a UTF-8 config file of at most `cap` bytes. Checks metadata length,
+/// then reads at most `cap + 1` bytes via `Read::take` so a file that grows
+/// after the check is still bounded.
+///
+/// # Errors
+/// `io::Error` on open/read failure, invalid UTF-8, or size above `cap`
+/// (`ErrorKind::InvalidData`). Callers treat any `Err` as "no config".
+fn read_bounded_to_string(path: &Path, cap: u64) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind, Read as _};
+    let file = fs::File::open(path)?;
+    if file.metadata()?.len() > cap {
+        return Err(Error::new(ErrorKind::InvalidData, format!("config exceeds {cap} bytes")));
+    }
+    let mut buf = Vec::new();
+    file.take(cap.saturating_add(1)).read_to_end(&mut buf)?;
+    if buf.len() as u64 > cap {
+        return Err(Error::new(ErrorKind::InvalidData, format!("config exceeds {cap} bytes")));
+    }
+    String::from_utf8(buf).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+}
+
+fn read_config_bounded(path: &Path) -> std::io::Result<String> {
+    read_bounded_to_string(path, MAX_CONFIG_BYTES)
+}
 
 /// **`Kaizen` improvement**: Default configuration values extracted to named constants.
 /// Makes code more readable, easier to change, and self-documenting.
@@ -198,7 +226,7 @@ fn find_config_file() -> Option<PathBuf> {
 #[allow(clippy::too_many_lines)] // Function handles complex config parsing with comprehensive error handling
 fn read_config_value(section: &str, key: &str, default: u64) -> u64 {
     if let Some(config_path) = find_config_file() {
-        if let Ok(contents) = fs::read_to_string(&config_path) {
+        if let Ok(contents) = read_config_bounded(&config_path) {
             // Simple TOML parsing for our needs
             let mut current_section = String::new();
             let mut parse_errors = Vec::new();
@@ -347,7 +375,7 @@ fn read_config_value(section: &str, key: &str, default: u64) -> u64 {
 /// **Poka-Yoke Fix**: Validates values using `PositiveU32::new()` to prevent invalid values (0).
 fn read_config_value_u32(section: &str, key: &str, default: u32) -> u32 {
     if let Some(config_path) = find_config_file() {
-        if let Ok(contents) = fs::read_to_string(&config_path) {
+        if let Ok(contents) = read_config_bounded(&config_path) {
             let mut current_section = String::new();
             let mut parse_errors = Vec::new();
 
@@ -416,7 +444,7 @@ fn read_config_value_u32(section: &str, key: &str, default: u32) -> u32 {
 /// **Poka-Yoke Fix**: Validates values using `PositiveUsize::new()` to prevent invalid values (0).
 fn read_config_value_usize(section: &str, key: &str, default: usize) -> usize {
     if let Some(config_path) = find_config_file() {
-        if let Ok(contents) = fs::read_to_string(&config_path) {
+        if let Ok(contents) = read_config_bounded(&config_path) {
             let mut current_section = String::new();
             let mut parse_errors = Vec::new();
 
@@ -487,7 +515,7 @@ fn read_config_value_u16(section: &str, key: &str, default: u16) -> u16 {
     use crate::core::config::poka_yoke::NonZeroPort;
 
     if let Some(config_path) = find_config_file() {
-        if let Ok(contents) = fs::read_to_string(&config_path) {
+        if let Ok(contents) = read_config_bounded(&config_path) {
             let mut current_section = String::new();
             let mut parse_errors = Vec::new();
 
@@ -625,8 +653,11 @@ pub fn max_batch_size() -> usize {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::PositiveTimeout;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let timeout = PositiveTimeout::new(loading::testcontainers_container_wait_timeout_seconds())
-///     .expect("Config should provide valid timeout > 0");
+///     .ok_or("Config should provide valid timeout > 0")?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// See the repo README's Poka-Yoke section (`docs/POKA_YOKE_GUIDE.md` does not exist — link removed per audit W26) for more examples.
@@ -651,8 +682,11 @@ pub fn testcontainers_container_wait_timeout_seconds() -> u64 {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::PositiveTimeout;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let timeout = PositiveTimeout::new(loading::testcontainers_http_connection_timeout_seconds())
-///     .expect("Config should provide valid timeout > 0");
+///     .ok_or("Config should provide valid timeout > 0")?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// # Examples
@@ -684,13 +718,16 @@ pub fn testcontainers_http_connection_timeout_seconds() -> u64 {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::NonZeroPort;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // Validate config value
 /// let port_value = loading::testcontainers_default_http_port();
 /// let port = NonZeroPort::new(port_value)
-///     .expect("Config should provide valid port > 0");
+///     .ok_or("Config should provide valid port > 0")?;
 ///
 /// // Use type-safe port
 /// // port.get() is guaranteed > 0
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// See the repo README's Poka-Yoke section (`docs/POKA_YOKE_GUIDE.md` does not exist — link removed per audit W26) for more examples.
@@ -711,8 +748,11 @@ pub fn testcontainers_default_http_port() -> u16 {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::NonZeroPort;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let port = NonZeroPort::new(loading::testcontainers_default_https_port())
-///     .expect("Config should provide valid port > 0");
+///     .ok_or("Config should provide valid port > 0")?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// See the repo README's Poka-Yoke section (`docs/POKA_YOKE_GUIDE.md` does not exist — link removed per audit W26) for more examples.
@@ -733,8 +773,11 @@ pub fn testcontainers_default_https_port() -> u16 {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::NonZeroPort;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let port = NonZeroPort::new(loading::testcontainers_default_http_alt_port())
-///     .expect("Config should provide valid port > 0");
+///     .ok_or("Config should provide valid port > 0")?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// # Examples
@@ -866,8 +909,11 @@ pub fn testcontainers_commands_per_container() -> usize {
 /// use chicago_tdd_tools::core::config::loading;
 /// use chicago_tdd_tools::core::config::poka_yoke::NonZeroPort;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let port = NonZeroPort::new(loading::weaver_otlp_grpc_port())
-///     .expect("Config should provide valid port > 0");
+///     .ok_or("Config should provide valid port > 0")?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// See the repo README's Poka-Yoke section (`docs/POKA_YOKE_GUIDE.md` does not exist — link removed per audit W26) for more examples.
@@ -952,7 +998,7 @@ fn resolve_registry_version(env_value: Option<&str>, config_value: Option<&str>)
 /// file, section, or key is absent (callers fall back to defaults).
 fn read_config_string_value(section: &str, key: &str) -> Option<String> {
     let config_path = find_config_file()?;
-    let contents = fs::read_to_string(&config_path).ok()?;
+    let contents = read_config_bounded(&config_path).ok()?;
     let mut current_section = String::new();
     for line in contents.lines() {
         let line = line.trim();
@@ -994,6 +1040,21 @@ mod tests {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    #[test]
+    fn test_bounded_read_at_cap_cap_plus_one_and_empty() {
+        let dir = TempDir::new().expect("temp dir");
+        let at = dir.path().join("at.toml");
+        let over = dir.path().join("over.toml");
+        let empty = dir.path().join("empty.toml");
+        fs::write(&at, "a".repeat(16)).expect("write");
+        fs::write(&over, "a".repeat(17)).expect("write");
+        fs::write(&empty, "").expect("write");
+        assert_eq!(read_bounded_to_string(&at, 16).expect("at cap").len(), 16);
+        let err = read_bounded_to_string(&over, 16).expect_err("cap+1 refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(read_bounded_to_string(&empty, 16).expect("empty"), "");
     }
 
     /// **Gemba Fix**: Test that config file is actually read

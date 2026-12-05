@@ -94,6 +94,40 @@ mod tests {
     }
 
     #[test]
+    fn test_receipt_json_round_trip_all_statuses() -> Result<(), serde_json::Error> {
+        for status in [
+            OperationStatus::Success,
+            OperationStatus::PartialSuccess,
+            OperationStatus::Failed,
+            OperationStatus::PendingReview,
+        ] {
+            let receipt = OperationReceipt {
+                id: "rt-1".to_string(),
+                sector: "Claims".to_string(),
+                operation: "Settlement".to_string(),
+                status,
+                result: "ok".to_string(),
+                merkle_root: "deadbeef".to_string(),
+                timestamp: "2026-11-30T00:00:00Z".to_string(),
+            };
+            let json = serde_json::to_string(&receipt)?;
+            let back: OperationReceipt = serde_json::from_str(&json)?;
+            assert_eq!(back.status, status, "status must survive round trip");
+            assert_eq!(back.merkle_root, "deadbeef", "merkle root must survive");
+            assert_eq!(status.to_string(), format!("{status:?}"), "Display matches variant");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_receipt_rejects_unknown_status() {
+        let json = r#"{"id":"x","sector":"s","operation":"o","status":"Bogus",
+            "result":"r","merkle_root":"m","timestamp":"t"}"#;
+        let parsed = serde_json::from_str::<OperationReceipt>(json);
+        assert!(parsed.is_err(), "unknown status must be rejected");
+    }
+
+    #[test]
     fn test_receipt_creation() {
         let receipt = OperationReceipt {
             id: "test-123".to_string(),

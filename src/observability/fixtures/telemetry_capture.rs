@@ -52,11 +52,10 @@ impl TelemetryCapture {
     ///
     /// # Panics
     ///
-    /// Panics if the mutex is poisoned (should never happen in normal operation).
-    ///
     /// # Errors
     ///
-    /// Returns an error if the OTLP exporter cannot be created.
+    /// Returns an error if the OTLP exporter cannot be created or the internal
+    /// mutex is poisoned.
     pub fn tracer(
         &self,
         instrumentation_name: &str,
@@ -86,10 +85,11 @@ impl TelemetryCapture {
 
         let inner = Arc::new(TelemetryTracerInner { provider, tracer });
 
-        #[allow(clippy::expect_used)] // Mutex should never be poisoned in normal operation
         self.tracers
             .lock()
-            .expect("TelemetryCapture mutex poisoned")
+            .map_err(|_| {
+                ObservabilityError::ValidationFailed("TelemetryCapture mutex poisoned".to_string())
+            })?
             .push(inner.clone());
 
         Ok(TelemetryTracer { inner })
@@ -99,14 +99,14 @@ impl TelemetryCapture {
     ///
     /// # Panics
     ///
-    /// Panics if the mutex is poisoned (should never happen in normal operation).
-    ///
     /// # Errors
     ///
-    /// Returns an error if flushing any tracer fails.
+    /// Returns an error if flushing any tracer fails or the internal mutex is poisoned.
     pub fn flush(&self) -> ObservabilityResult<()> {
-        #[allow(clippy::expect_used)] // Mutex should never be poisoned in normal operation
-        for tracer in self.tracers.lock().expect("TelemetryCapture mutex poisoned").iter() {
+        let tracers = self.tracers.lock().map_err(|_| {
+            ObservabilityError::ValidationFailed("TelemetryCapture mutex poisoned".to_string())
+        })?;
+        for tracer in tracers.iter() {
             tracer.force_flush()?;
         }
 

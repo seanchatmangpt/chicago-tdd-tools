@@ -97,7 +97,9 @@ pub fn leaf_hash(court_id: &str, head: &[u8; 32]) -> [u8; 32] {
     h.update(&[0x00]);
     h.update(b"P13-LEAF");
     h.update(&[0x00]);
-    h.update(&u32::to_le_bytes(court_id.len() as u32));
+    // Length prefix saturates instead of silently wrapping: a >4 GiB id can
+    // no longer alias a short id's frame (the id bytes themselves are hashed).
+    h.update(&u32::to_le_bytes(u32::try_from(court_id.len()).unwrap_or(u32::MAX)));
     h.update(court_id.as_bytes());
     h.update(head);
     *h.finalize().as_bytes()
@@ -145,7 +147,7 @@ impl CourtProof {
             };
         }
 
-        if current != root.0 {
+        if !crate::ledger::receipt::ct_eq(&current, &root.0) {
             return Err(DossierError::VerificationFailed(self.court_id.clone()));
         }
         Ok(())

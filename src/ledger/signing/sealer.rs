@@ -214,10 +214,11 @@ pub fn seal(
     let public_key = signer.public_key();
     let key_id = {
         let h = *blake3::hash(&public_key).as_bytes();
-        // JUSTIFICATION: 8-byte slice from 32-byte hash — the slice length is
-        // a compile-time constant strictly less than BLAKE3's 32-byte output,
-        // so `try_into` cannot fail.
-        h[..8].try_into().expect("8-byte slice from 32-byte hash")
+        // Destination type fixes the length at 8; `copy_from_slice` on a
+        // constant 8-byte prefix of a 32-byte hash needs no fallible conversion.
+        let mut k = [0u8; 8];
+        k.copy_from_slice(&h[..8]);
+        k
     };
     let subject = dossier_subject(root);
     let signature = signer.sign(&subject);
@@ -245,12 +246,15 @@ pub fn verify_sealed(sealed: &SealedDossier, public_key: &[u8; 1952]) -> SealVer
     }
     // (2) Subject binding: root must derive the envelope's subject.
     // LAW: this check precedes signature verification.
-    if dossier_subject(&sealed.root) != sealed.envelope.subject {
+    if !crate::ledger::receipt::ct_eq(&dossier_subject(&sealed.root), &sealed.envelope.subject) {
         return SealVerdict::Invalid;
     }
     // (3) Signature over the subject.
     let marker_ok = sealed.envelope.alg_marker == alg_marker_ml_dsa_65();
-    let key_ok = &blake3::hash(public_key).as_bytes()[..8] == sealed.envelope.key_id;
+    let key_ok = crate::ledger::receipt::ct_eq(
+        &blake3::hash(public_key).as_bytes()[..8],
+        &sealed.envelope.key_id,
+    );
     let sig_ok =
         super::signer::Signer::verify(public_key, &sealed.envelope.subject, &sealed.signature);
     if marker_ok && key_ok && sig_ok {
@@ -395,6 +399,49 @@ mod tests {
         unframed.update(SUBJECT_DOMAIN);
         unframed.update(&root);
         assert_ne!(sealed.envelope.subject, *unframed.finalize().as_bytes());
+    }
+
+    #[test]
+    fn seal_encode_decode_verify_roundtrip_through_bytes() {
+        let signer = fresh_signer(30);
+        let sealed = seal(&[0x5Au8; 32], &signer).expect("seal");
+        let restored = decode(&encode(&sealed)).expect("decodes");
+        assert_eq!(verify_sealed(&restored, &signer.public_key()), SealVerdict::Valid);
+    }
+
+    #[test]
+    fn wire_byte_flip_in_any_field_is_invalid_after_decode() {
+        let signer = fresh_signer(31);
+        let sealed = seal(&[0x6Bu8; 32], &signer).expect("seal");
+        let pk = signer.public_key();
+        // root, key_id, alg_marker, subject, format_version, signature.
+        for offset in [0usize, 32, 40, 56, 88, WIRE_SIGNATURE_OFFSET, WIRE_LEN - 1] {
+            let mut bytes = encode(&sealed);
+            bytes[offset] ^= 0x01;
+            let decoded = decode(&bytes).expect("structural decode succeeds");
+            assert_eq!(
+                verify_sealed(&decoded, &pk),
+                SealVerdict::Invalid,
+                "flip at wire offset {offset} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn tampered_key_id_or_alg_marker_is_invalid() {
+        let signer = fresh_signer(32);
+        let sealed = seal(&[0x7Cu8; 32], &signer).expect("seal");
+        let pk = signer.public_key();
+
+        let mut bad_kid = sealed;
+        bad_kid.envelope.key_id[7] ^= 0xFF;
+        assert_eq!(verify_sealed(&bad_kid, &pk), SealVerdict::Invalid);
+
+        let mut bad_alg = sealed;
+        bad_alg.envelope.alg_marker[0] ^= 0x20;
+        assert_eq!(verify_sealed(&bad_alg, &pk), SealVerdict::Invalid);
+
+        assert_eq!(verify_sealed(&sealed, &pk), SealVerdict::Valid);
     }
 
     #[test]

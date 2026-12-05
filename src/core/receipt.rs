@@ -540,7 +540,8 @@ fn detect_ci_env() -> String {
 // Note: rustc_version is not in Cargo.toml. We use RUSTC_VERSION env var if set at
 // build time (e.g. by build.rs), falling back to the compile-time constant below.
 // To get an accurate value, add to build.rs:
-//   println!("cargo:rustc-env=RUSTC_VERSION={}", rustc_version::version().unwrap());
+//   let v = rustc_version::version()?;  // propagate; build.rs main returns Result
+//   println!("cargo:rustc-env=RUSTC_VERSION={v}");
 mod rustc_version_runtime {
     pub struct Version(String);
 

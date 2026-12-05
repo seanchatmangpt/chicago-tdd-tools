@@ -18,11 +18,12 @@
 //! # Example
 //!
 //! ```rust
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use chicago_tdd_tools::core::poka_yoke::*;
 //!
 //! // Behavior verification enforcement
 //! let result: Result<i32, String> = Ok(42);
-//! let verification = BehaviorVerification::<AssertOkCalled, i32>::new(result.unwrap());
+//! let verification = BehaviorVerification::<AssertOkCalled, i32>::new(result?);
 //! // Must verify behavior to proceed
 //! let verified = verification.verify_behavior(|v| *v == 42);
 //! assert_eq!(verified.value(), 42);
@@ -33,6 +34,8 @@
 //! // No unwrap() method - must use assert_ok() or assert_err()
 //! let value = test_result.assert_ok("Operation should succeed");
 //! assert_eq!(value, 42);
+//! # Ok(())
+//! # }
 //! ```
 
 use std::marker::PhantomData;
@@ -106,6 +109,26 @@ impl<T> BehaviorVerification<AssertOkCalled, T> {
     {
         assert!(predicate(&self.value), "Behavior verification failed for value: {:?}", self.value);
         BehaviorVerification { value: self.value, _state: PhantomData }
+    }
+
+    /// Non-panicking variant of [`Self::verify_behavior`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the unverified value back as `Err` when the predicate returns `false`,
+    /// so the caller can report or recover without a panic.
+    pub fn try_verify_behavior<F>(
+        self,
+        predicate: F,
+    ) -> Result<BehaviorVerification<BehaviorVerified, T>, T>
+    where
+        F: FnOnce(&T) -> bool,
+    {
+        if predicate(&self.value) {
+            Ok(BehaviorVerification { value: self.value, _state: PhantomData })
+        } else {
+            Err(self.value)
+        }
     }
 }
 
@@ -268,6 +291,40 @@ mod tests {
 
         // Assert
         assert_eq!(verified.value(), 42);
+    }
+
+    #[test]
+    fn test_try_verify_behavior_round_trip() {
+        // Arrange
+        let verification = BehaviorVerification::<AssertOkCalled, i32>::new(7);
+
+        // Act
+        let verified = verification.try_verify_behavior(|v| *v == 7);
+
+        // Assert
+        assert!(matches!(verified, Ok(ref v) if *v.value_ref() == 7));
+    }
+
+    #[test]
+    fn test_try_verify_behavior_returns_value_on_failure() {
+        // Arrange
+        let verification = BehaviorVerification::<AssertOkCalled, i32>::new(7);
+
+        // Act
+        let verified = verification.try_verify_behavior(|v| *v == 8);
+
+        // Assert
+        assert!(matches!(verified, Err(7)));
+    }
+
+    #[test]
+    #[should_panic(expected = "Behavior verification failed")]
+    fn test_verify_behavior_fails_on_false_predicate() {
+        // Arrange
+        let verification = BehaviorVerification::<AssertOkCalled, i32>::new(7);
+
+        // Act & Assert: Should panic
+        let _ = verification.verify_behavior(|v| *v == 8);
     }
 
     #[test]

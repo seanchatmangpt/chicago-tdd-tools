@@ -1,5 +1,5 @@
 //! CTT-DOSSIER-v1 wire surface for library consumers (e.g. the `affi`
-//! dossier verbs, pending Phase D M2). Formerly shared with the `ctdd_ledger`
+//! dossier verbs, landed in ~/affidavit Phase D M2). Formerly shared with the `ctdd_ledger`
 //! CLI, which was excised in the V2 cleanup.
 //!
 //! Ported (V1 surface-parity phase) from the bin-private logic in
@@ -252,6 +252,16 @@ pub fn decode_receipts(
         .collect()
 }
 
+/// Map a clock reading (`SystemTime::duration_since(UNIX_EPOCH)`) to Unix seconds.
+///
+/// # Errors
+/// [`DossierWireError::ClockBeforeEpoch`] when the clock reads before the epoch.
+pub fn sealed_at_secs(
+    since_epoch: Result<std::time::Duration, std::time::SystemTimeError>,
+) -> Result<u64, DossierWireError> {
+    Ok(since_epoch?.as_secs())
+}
+
 /// Build the dossier JSON value (CTT-DOSSIER-v1).
 ///
 /// # Errors
@@ -264,7 +274,8 @@ pub fn dossier_json(
     kid: &[u8; 8],
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<serde_json::Value, DossierWireError> {
-    let sealed_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let sealed_at =
+        sealed_at_secs(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))?;
     let receipts_json: Vec<serde_json::Value> = receipts
         .iter()
         .map(|r| {
@@ -327,7 +338,7 @@ pub fn parse_signature(s: &str) -> Result<[u8; SIGNATURE_LEN], DossierWireError>
 ///
 /// Writes to `<out>.tmp` in the same directory (same filesystem, so the final
 /// rename is atomic), fsyncs, then renames onto `out`. On ANY error the tmp
-/// file is deleted and a typed `Err(String)` is returned — the real output
+/// file is deleted and a typed [`DossierWireError::Write`] is returned — the real output
 /// path is never left holding a partial file. Note SIGXFSZ (e.g. under
 /// `ulimit -f`) can still kill the process at the OS level mid-write, but the
 /// truncated artifact is then `.tmp`-suffixed, never at the real output path.
@@ -373,11 +384,27 @@ fn one_line(e: impl std::fmt::Display) -> String {
     s.lines().next().unwrap_or_default().to_string()
 }
 
-#[cfg(all(test, feature = "ledger", feature = "nato"))]
+// The parent `mod dossier_wire` is already gated on `feature = "nato"` (implies `ledger`).
+#[cfg(test)]
 // JUSTIFICATION: Test code only — unwraps in test assertions/fixtures per repo convention.
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_epoch_clock_is_typed_error_not_zero() {
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+        let reading = before.duration_since(std::time::UNIX_EPOCH);
+        assert!(matches!(sealed_at_secs(reading), Err(DossierWireError::ClockBeforeEpoch(_))));
+    }
+
+    #[test]
+    fn post_epoch_clock_maps_to_seconds() {
+        let after = std::time::UNIX_EPOCH + std::time::Duration::from_secs(42);
+        let reading = after.duration_since(std::time::UNIX_EPOCH);
+        assert_eq!(sealed_at_secs(reading).unwrap(), 42);
+    }
+
     use crate::ledger::dossier::{CourtLedgerBuilder, DossierBuilder};
     use crate::ledger::receipt::{
         ChainedCourtReceipt, CourtReceiptV1, ReceiptMetrics, ThermalClass,
@@ -650,6 +677,56 @@ mod tests {
         let err = validate_dossier_chain(&chain).expect_err("mid-chain trailer tamper refused");
         let msg = err.to_string();
         assert!(msg.contains("record 0"), "error names the tampered record: {msg}");
+    }
+
+    #[test]
+    fn parse_laws_refuse_malformed_hex_and_wrong_lengths() {
+        assert!(matches!(parse_root("zz"), Err(DossierWireError::RootHex(_))));
+        assert!(matches!(parse_root("abcd"), Err(DossierWireError::RootLength { got: 2 })));
+        assert!(matches!(parse_key_id("xyz"), Err(DossierWireError::KeyIdHex(_))));
+        assert!(matches!(parse_key_id("ab"), Err(DossierWireError::KeyIdLength { got: 1 })));
+        assert!(matches!(parse_signature("qq"), Err(DossierWireError::SignatureHex(_))));
+        assert!(matches!(
+            parse_signature("abcd"),
+            Err(DossierWireError::SignatureLength { got: 2 })
+        ));
+        // Positive: surrounding whitespace is trimmed and exact lengths parse.
+        let root = [0xABu8; 32];
+        assert_eq!(parse_root(&format!(" {}\n", hex_head(&root))).unwrap(), root);
+    }
+
+    #[test]
+    fn decode_receipts_refuses_malformed_embedded_receipt() {
+        let good = serde_json::to_value(nato_receipt(CourtId::N01)).unwrap();
+        let bad = serde_json::json!({"not": "a receipt"});
+        let err = decode_receipts(&[good.clone(), bad]).expect_err("malformed receipt refused");
+        assert!(matches!(err, DossierWireError::ReceiptDecode { .. }));
+        assert_eq!(decode_receipts(&[good]).expect("good decodes").len(), 1);
+    }
+
+    #[test]
+    fn dossier_wire_file_roundtrip_and_tampered_root_fails_verification() {
+        let receipts = [nato_receipt(CourtId::N01)];
+        let root = dossier_root(&receipts);
+        let signer = Signer::from_seed([0x42; 32]).expect("non-degenerate");
+        let kid = crate::ledger::signing::key_id(&signer.public_key());
+        let sig = signer.sign(&root);
+        let value = dossier_json(&receipts, &root, &kid, &sig).expect("json");
+
+        let dir = std::env::temp_dir().join(format!("ctdd_dossier_wire_rt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("dossier.json");
+        write_output(out.to_str().unwrap(), &serde_json::to_vec(&value).unwrap()).unwrap();
+
+        let doc: DossierJson = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        let pk = signer.public_key();
+        let sig_back = parse_signature(&doc.signature).unwrap();
+        assert!(Signer::verify(&pk, &parse_root(&doc.merkle_root).unwrap(), &sig_back));
+
+        let mut tampered_root = parse_root(&doc.merkle_root).unwrap();
+        tampered_root[0] ^= 1;
+        assert!(!Signer::verify(&pk, &tampered_root, &sig_back), "tampered root must not verify");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

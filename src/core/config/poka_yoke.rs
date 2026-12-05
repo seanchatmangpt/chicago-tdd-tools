@@ -40,8 +40,9 @@
 //! ```rust
 //! use chicago_tdd_tools::core::config::poka_yoke::*;
 //!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // Valid port creation
-//! let port = NonZeroPort::new(4317).expect("Valid port");
+//! let port = NonZeroPort::new(4317).ok_or("Valid port")?;
 //! assert_eq!(port.get(), 4317);
 //!
 //! // Builder pattern prevents incomplete configurations
@@ -55,6 +56,8 @@
 //!         ValidCoverage::new(100.0).unwrap()
 //!     ).unwrap())
 //!     .build(); // Type system ensures all required fields are set
+//! # Ok(())
+//! # }
 //! ```
 
 use std::marker::PhantomData;
@@ -243,8 +246,9 @@ impl From<BoundedTimeout> for u64 {
 /// ```rust
 /// use chicago_tdd_tools::core::config::poka_yoke::BoundedU32;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // Valid value
-/// let value = BoundedU32::new(100).expect("Valid value");
+/// let value = BoundedU32::new(100).ok_or("Valid value")?;
 /// assert_eq!(value.get(), 100);
 ///
 /// // Invalid: Zero value
@@ -254,6 +258,8 @@ impl From<BoundedTimeout> for u64 {
 /// // Invalid: Too large value
 /// let value = BoundedU32::new(2_000_000);
 /// assert!(value.is_none()); // Type prevents invalid value
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundedU32 {

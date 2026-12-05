@@ -64,16 +64,18 @@ enum BinarySpec {
 ///
 /// ```rust,no_run
 /// # #[cfg(feature = "cli-proof")]
-/// # {
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::cli_proof::CliHarness;
 ///
 /// let output = CliHarness::cargo_bin("my-tool")
 ///     .args(["--version"])
-///     .run()
-///     .expect("harness run");
+///     .run()?;
 ///
 /// output.assert_success().assert_stdout_contains("my-tool");
+/// # Ok(())
 /// # }
+/// # #[cfg(not(feature = "cli-proof"))]
+/// # fn main() {}
 /// ```
 pub struct CliHarness {
     binary: BinarySpec,

@@ -187,9 +187,10 @@ impl Signer {
             // plus the concrete cause.
             return Err(SealError::EntropyRefused(refusal_digest_of("ml-dsa seed length refused")));
         }
-        let mut raw = [0u8; SEED_LEN];
-        raw.copy_from_slice(seed_bytes);
-        let seed = Zeroizing::new(raw);
+        // Copy straight into the zeroizing wrapper: no stack-resident
+        // plain copy of the seed is left behind.
+        let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+        seed.copy_from_slice(seed_bytes);
         let verifying_key = signing_key.verifying_key();
         Ok(Signer { signing_key, verifying_key, seed })
     }
@@ -211,9 +212,8 @@ impl Signer {
                 "ml-dsa signing key seed length refused",
             )));
         }
-        let mut raw = [0u8; SEED_LEN];
-        raw.copy_from_slice(seed_bytes);
-        let seed = Zeroizing::new(raw);
+        let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+        seed.copy_from_slice(seed_bytes);
         let verifying_key = key.verifying_key();
         Ok(Signer { signing_key: key, verifying_key, seed })
     }
@@ -233,6 +233,10 @@ impl Signer {
 
     /// Deterministic detached signature over a 32-byte subject digest
     /// (3309 bytes). Context fixed by [`SIGN_CONTEXT`].
+    // JUSTIFICATION: `sign` is infallible public API (`-> [u8; SIGNATURE_LEN]`, wire
+    // unchanged); ml-dsa's only `Err` here is `ctx.len() > 255`, and `SIGN_CONTEXT` is a
+    // fixed short constant, so the expect inside is an unreachable invariant guard.
+    #[allow(clippy::expect_used)]
     pub fn sign(&self, subject: &[u8; 32]) -> [u8; SIGNATURE_LEN] {
         let expanded = self.signing_key.expanded_key();
         // FIPS 204 deterministic ML-DSA.Sign; context fixed by this module.

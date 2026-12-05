@@ -39,6 +39,12 @@ impl Default for RetryConfig {
 }
 
 impl RetryConfig {
+    /// Upper bound on any single exponential-backoff delay (one hour).
+    ///
+    /// When `delay * 2^attempt` overflows (or exceeds this bound) the delay
+    /// saturates to `MAX_BACKOFF` instead of wrapping or panicking.
+    pub const MAX_BACKOFF: Duration = Duration::from_secs(3600);
+
     /// Create a new retry configuration
     #[must_use]
     pub fn new() -> Self {
@@ -88,10 +94,13 @@ impl RetryConfig {
                     last_error = Some(e);
 
                     if attempt < self.max_attempts - 1 {
-                        #[allow(clippy::cast_possible_truncation)]
-                        // Attempt count won't exceed u32::MAX
                         let delay = if self.exponential_backoff {
-                            self.delay * 2_u32.pow(attempt as u32)
+                            // Checked: saturate instead of overflow-panic on large attempt counts
+                            u32::try_from(attempt)
+                                .ok()
+                                .and_then(|a| 2_u32.checked_pow(a))
+                                .and_then(|m| self.delay.checked_mul(m))
+                                .map_or(Self::MAX_BACKOFF, |d| d.min(Self::MAX_BACKOFF))
                         } else {
                             self.delay
                         };
@@ -113,15 +122,18 @@ impl RetryConfig {
 /// # Example
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::core::test_utils::TempDir;
 ///
-/// let temp = TempDir::new("my_test").unwrap();
+/// let temp = TempDir::new("my_test")?;
 /// let path = temp.path();
 ///
 /// // Use the temporary directory
-/// std::fs::write(path.join("test.txt"), "hello").unwrap();
+/// std::fs::write(path.join("test.txt"), "hello")?;
 ///
 /// // Automatically cleaned up when temp goes out of scope
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug)]
 pub struct TempDir {
@@ -277,11 +289,22 @@ impl TestData {
         chrono::Utc::now().to_rfc3339()
     }
 
-    /// Generate a sequence of integers
+    /// Generate a sequence of integers `start..start + count`.
+    ///
+    /// Saturating, never truncating silently by wrapping: `count` is clamped
+    /// to `i32::MAX`, and the end bound saturates at `i32::MAX` (exclusive),
+    /// so when `start + count` would overflow `i32` the returned range stops
+    /// at `i32::MAX - 1` and is shorter than `count`.
+    ///
+    /// ```
+    /// use chicago_tdd_tools::core::test_utils::TestData;
+    /// assert_eq!(TestData::sequence(i32::MAX - 2, 10), vec![i32::MAX - 2, i32::MAX - 1]);
+    /// ```
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Count is typically small for test data
     pub fn sequence(start: i32, count: usize) -> Vec<i32> {
-        (start..start + count as i32).collect()
+        // Saturating: count clamps to i32::MAX and the end bound cannot overflow
+        let count = i32::try_from(count).unwrap_or(i32::MAX);
+        (start..start.saturating_add(count)).collect()
     }
 
     /// Generate a test string with a pattern

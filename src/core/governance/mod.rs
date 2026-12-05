@@ -53,7 +53,8 @@ use std::fmt::{self, Display};
 // Re-export channel contents
 pub use channel::{
     close_channel, emit_diagnostic, get_domain, get_run_id, on_test_completed, on_test_started,
-    register_domain, register_sink, set_channel_capacity, set_run_id, RunSummary,
+    register_domain, register_sink, reopen_channel, set_channel_capacity, set_run_id, ChannelError,
+    RunSummary, ANDON_CAP_FACTOR,
 };
 pub mod channel;
 pub mod error;

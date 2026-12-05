@@ -26,6 +26,7 @@
 /// # Example
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::const_assert::Validated;
 ///
 /// // Newtype that enforces compile-time validation
@@ -47,8 +48,10 @@
 /// }
 ///
 /// // Usage
-/// let run = ValidatedRun::<8>::new(5).unwrap();
+/// let run = ValidatedRun::<8>::new(5).ok_or("5 <= 8 must validate")?;
 /// assert_eq!(run.get(), 5);
+/// # Ok(())
+/// # }
 /// ```
 pub struct Validated<T> {
     /// Validated value

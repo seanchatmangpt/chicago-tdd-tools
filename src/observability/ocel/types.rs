@@ -75,7 +75,7 @@ pub struct TestOcelEvent {
     pub attributes: HashMap<String, serde_json::Value>,
 }
 
-/// OCEL-SHAPED internal log (AUDIT NOTE W27: serialization does NOT produce spec-conformant OCEL 2.0 JSON — `ocel:version` nests inside the renamed `ocel:global-log` map and event fields carry no `ocel:` renames; `import_json.rs` parses the spec shape, not this output).
+/// OCEL-SHAPED internal log (AUDIT NOTE W27: this serde output does NOT produce spec-conformant OCEL 2.0 JSON — `ocel:version` nests inside the renamed `ocel:global-log` map and event fields carry no `ocel:` renames; `import_json.rs` parses the spec shape, not this output). For spec-shaped JSON use `export::to_ocel2_json` / `export::write_ocel2_json_file` (feature `ocel-ingest-json`); this serde shape is unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OcelLog {
     #[serde(rename = "ocel:global-log")]

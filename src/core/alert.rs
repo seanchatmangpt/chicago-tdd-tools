@@ -34,19 +34,22 @@
 //! and they will be formatted as alerts:
 //!
 //! ```rust
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use chicago_tdd_tools::alert::AlertLogger;
 //!
 //! // Initialize alert logger (Info level by default)
-//! AlertLogger::init_default().unwrap();
+//! AlertLogger::init_default()?;
 //!
 //! // Or with custom level
-//! // AlertLogger::init(log::LevelFilter::Debug).unwrap();
+//! // AlertLogger::init(log::LevelFilter::Debug)?;
 //!
 //! // Use standard log macros - they'll be formatted as alerts
 //! log::error!("Critical error occurred");
 //! log::warn!("Warning condition detected");
 //! log::info!("Operation completed");
 //! log::debug!("Debug information");
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! This allows you to use standard Rust logging patterns while getting the visual
@@ -402,13 +405,16 @@ macro_rules! alert {
 /// # Example
 ///
 /// ```rust,no_run
+/// # fn main() -> std::io::Result<()> {
 /// use chicago_tdd_tools::alert::write_alert;
 /// use std::io::BufWriter;
 /// use std::fs::File;
 ///
-/// let file = File::create("alert.log").unwrap();
+/// let file = File::create("alert.log")?;
 /// let mut writer = BufWriter::new(file);
-/// write_alert(&mut writer, "🚨", "Critical error", Some("STOP: Cannot proceed"), Some("FIX: Resolve issue")).unwrap();
+/// write_alert(&mut writer, "🚨", "Critical error", Some("STOP: Cannot proceed"), Some("FIX: Resolve issue"))?;
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// # Errors
@@ -445,22 +451,26 @@ pub fn write_alert<W: Write>(
 /// # Example
 ///
 /// ```rust
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use chicago_tdd_tools::alert::AlertLogger;
 /// use log::LevelFilter;
 ///
-/// AlertLogger::init(LevelFilter::Info).unwrap();
+/// AlertLogger::init(LevelFilter::Info)?;
 /// log::error!("This will be formatted as a critical alert");
 /// log::warn!("This will be formatted as a warning alert");
 /// log::info!("This will be formatted as an info alert");
+/// # Ok(())
+/// # }
 /// ```
 pub struct AlertLogger;
 
+// AlertLogger is a field-less unit struct, so Send + Sync are auto-derived.
+// The assertion fails compilation if a non-thread-safe field is ever added.
 #[cfg(feature = "logging")]
-#[allow(unsafe_code)] // AlertLogger is a zero-sized type, safe to share across threads
-unsafe impl Sync for AlertLogger {}
-#[cfg(feature = "logging")]
-#[allow(unsafe_code)] // AlertLogger is a zero-sized type, safe to send across threads
-unsafe impl Send for AlertLogger {}
+const _: fn() = || {
+    const fn assert<T: Send + Sync>() {}
+    assert::<AlertLogger>();
+};
 
 #[cfg(feature = "logging")]
 impl AlertLogger {

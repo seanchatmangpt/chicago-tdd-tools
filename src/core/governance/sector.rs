@@ -1,6 +1,11 @@
+// JUSTIFICATION: sector stacks are a public extension surface whose variants and
+// helpers are consumed by downstream crates and feature-gated modules, so in-crate
+// dead_code/unused_imports are expected; item docs are tracked in the governance docs.
 #![allow(missing_docs)]
 #![allow(dead_code)]
 #![allow(unused_imports)]
+// JUSTIFICATION: trait-object-oriented sector API; must_use/lifetime style lints add
+// noise on unit-struct sector impls without catching defects.
 #![allow(clippy::must_use_candidate, clippy::needless_lifetimes, clippy::return_self_not_must_use)]
 
 use serde_json::Value;

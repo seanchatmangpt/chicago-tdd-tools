@@ -18,6 +18,28 @@ use crate::observability::otel::types::{
 #[cfg(feature = "otel")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Milliseconds since the Unix epoch, saturating to `u64::MAX` on overflow.
+///
+/// A clock set before `UNIX_EPOCH` (`duration_since` error) yields `0` rather than
+/// panicking: timestamps are telemetry decoration, and span completion already tolerates
+/// `end < start` via its typed error path.
+#[cfg(feature = "otel")]
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Completion timestamp for a span that started at `start_ms`: the real clock when it is
+/// at or after the epoch, otherwise `start_ms` (zero duration). Never mixes a fallback `0`
+/// with a real start value.
+#[cfg(feature = "otel")]
+fn end_millis(start_ms: u64) -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(start_ms, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Assert that a result is successful
 ///
 /// # Panics
@@ -143,17 +165,11 @@ impl<T: std::fmt::Debug> AssertionBuilder<T> {
     ///
     /// # Panics
     ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// Never panics on clock errors: a pre-epoch clock yields timestamp 0.
     #[cfg(feature = "otel")]
     #[must_use]
     pub fn with_span(mut self, span_name: &str) -> Self {
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let start_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let start_time = now_millis();
 
         let span = Span::new_active(
             SpanContext::root(TraceId(12345), SpanId(67890), 1),
@@ -221,17 +237,11 @@ impl<T: std::fmt::Debug> AssertionBuilder<T> {
     ///
     /// # Panics
     ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// Never panics on clock errors: a pre-epoch clock yields timestamp 0.
     #[cfg(feature = "otel")]
     pub fn into_span(mut self) -> Option<Span> {
         if let Some(ref mut span) = self.span {
-            #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-            #[allow(clippy::cast_possible_truncation)]
-            // Milliseconds since epoch won't exceed u64::MAX for many years
-            let end_time = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("SystemTime should always be after UNIX_EPOCH")
-                .as_millis() as u64;
+            let end_time = end_millis(span.start_time_ms());
 
             // End time should always be >= start time in normal operation
             if let Err(e) = span.complete(end_time) {
@@ -287,16 +297,9 @@ impl<T: std::fmt::Debug> ValidatedAssertion<T> {
     /// Create a new validated assertion with OTEL instrumentation
     ///
     /// # Panics
-    ///
-    /// Panics if system time is before `UNIX_EPOCH` (should never happen in practice).
+    /// Never panics on clock errors: a pre-epoch clock yields timestamp 0.
     pub fn new(value: T, span_name: &str) -> Self {
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let start_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let start_time = now_millis();
 
         let span = Span::new_active(
             SpanContext::root(TraceId(12345), SpanId(67890), 1),
@@ -314,8 +317,8 @@ impl<T: std::fmt::Debug> ValidatedAssertion<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the predicate returns `false` for the value, or if system
-    /// time is before `UNIX_EPOCH` (should never happen in practice).
+    /// Panics if the predicate returns `false` for the value. A pre-epoch clock never
+    /// panics: the span completes with zero duration.
     #[must_use]
     pub fn assert_that<F>(mut self, predicate: F) -> Self
     where
@@ -323,13 +326,7 @@ impl<T: std::fmt::Debug> ValidatedAssertion<T> {
     {
         let success = predicate(&self.value);
 
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let end_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
+        let end_time = end_millis(self.span.start_time_ms());
 
         // End time should always be >= start time in normal operation
         if let Err(e) = self.span.complete(end_time) {
@@ -344,22 +341,14 @@ impl<T: std::fmt::Debug> ValidatedAssertion<T> {
         self.span.attributes.insert("assertion_result".to_string(), success.to_string());
 
         // Create metric
-        #[allow(clippy::expect_used)] // SystemTime should always be after UNIX_EPOCH
-        #[allow(clippy::cast_possible_truncation)]
-        // Milliseconds since epoch won't exceed u64::MAX for many years
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("SystemTime should always be after UNIX_EPOCH")
-            .as_millis() as u64;
-
         self.metric = Some(Metric {
             name: "chicago_tdd_tools.assertions.total".to_string(),
             value: MetricValue::Counter(1),
-            timestamp_ms: timestamp,
+            timestamp_ms: end_time,
             attributes: std::collections::BTreeMap::new(),
         });
 
-        // Safe to unwrap here because we just set metric to Some above
+        // Record the outcome on the metric set just above
         if let Some(ref mut metric) = self.metric {
             metric.attributes.insert("success".to_string(), success.to_string());
         }
@@ -626,4 +615,55 @@ mod tests {
         // Act & Assert: Verify assert_that works with string
         assert_that(&s, |v| !v.is_empty());
     });
+
+    // ========================================================================
+    // 4. OTEL ROUND-TRIPS - act through the public API, observe span/metric state
+    // ========================================================================
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_assertion_builder_span_roundtrip_completes_ok() {
+        let span = AssertionBuilder::new(TEST_VALUE)
+            .with_span("roundtrip_span")
+            .assert_eq(&TEST_VALUE)
+            .into_span();
+
+        assert!(span.is_some(), "span started via with_span must be returned");
+        if let Some(span) = span {
+            assert_eq!(span.name, "roundtrip_span");
+            assert_eq!(span.status, SpanStatus::Ok);
+            assert!(span.end_time_ms().is_some(), "span must be completed");
+        }
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_assertion_builder_without_span_yields_none() {
+        assert!(AssertionBuilder::new(TEST_VALUE).into_span().is_none());
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    fn test_validated_assertion_records_span_and_metric() {
+        let assertion =
+            ValidatedAssertion::new(TEST_VALUE, "validate_value").assert_that(|v| *v > 0);
+
+        assert_eq!(assertion.span().status, SpanStatus::Ok);
+        assert_eq!(
+            assertion.span().attributes.get("assertion_result").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            assertion.metric().and_then(|m| m.attributes.get("success")).map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(assertion.into_value(), TEST_VALUE);
+    }
+
+    #[cfg(feature = "otel")]
+    #[test]
+    #[should_panic(expected = "Assertion failed for value")]
+    fn test_validated_assertion_failing_predicate_panics() {
+        let _ = ValidatedAssertion::new(0_u32, "validate_value").assert_that(|v| *v > 0);
+    }
 }

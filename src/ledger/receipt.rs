@@ -455,7 +455,7 @@ fn chain_hash_for(parent: &[u8; 32], encoded: &[u8; COURT_RECEIPT_V1_LEN]) -> [u
 // ─── Verified decode ─────────────────────────────────────────────────────────
 
 /// Constant-time equality for fixed-size byte slices.
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

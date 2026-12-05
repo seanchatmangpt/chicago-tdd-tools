@@ -16,24 +16,6 @@
 //! 3. **Span state errors**: Cannot complete already-completed span
 //! 4. **Invalid attribute values**: Validated at creation time
 
-//! Poka-Yoke Types for OpenTelemetry
-//!
-//! Provides type-level error prevention for OTEL operations.
-//! Uses Rust's type system to make invalid OTEL states unrepresentable.
-//!
-//! **Poka-Yoke Principles**:
-//! - **Make invalid states unrepresentable**: Use types to prevent errors
-//! - **Type-level prevention**: Invalid attribute types cannot be created
-//! - **Feature gates**: Compile-time checks for required features
-//! - **State machine**: Span lifecycle enforced by types
-//!
-//! # Error Modes Prevented
-//!
-//! 1. **Invalid attribute types**: Type system prevents wrong attribute types
-//! 2. **Missing feature**: Compile-time error if feature not enabled
-//! 3. **Span state errors**: Cannot complete already-completed span
-//! 4. **Invalid attribute values**: Validated at creation time
-
 #[cfg(feature = "otel")]
 use std::marker::PhantomData;
 
@@ -352,5 +334,44 @@ mod tests {
 
         // Compile error: Cannot add attribute to completed span
         // completed.add_attribute(...); // ERROR!
+    }
+
+    #[test]
+    fn test_span_lifecycle_round_trip_final_state() {
+        let mut span = Span::<state::Active>::new("roundtrip.op").expect("test span");
+        let attr = ValidAttribute::new("k", ValidAttributeValue::int(7)).expect("test attribute");
+        span.add_attribute(attr.clone());
+        span.add_attribute(
+            ValidAttribute::new("flag", ValidAttributeValue::bool(true)).expect("test attribute"),
+        );
+
+        let completed = span.complete();
+
+        assert_eq!(completed.name(), "roundtrip.op");
+        assert_eq!(completed.attributes().len(), 2, "both attributes survive completion");
+        assert_eq!(completed.attributes()[0], attr, "attribute order and content preserved");
+        assert_eq!(completed.attributes()[0].name().as_str(), "k");
+        assert_eq!(completed.attributes()[1].value(), &ValidAttributeValue::Bool(true));
+        assert!(completed.end_time().is_some(), "completion records an end time");
+    }
+
+    #[test]
+    fn test_span_new_rejects_empty_and_whitespace_names() {
+        use crate::observability::otel::types::OtelError;
+        for bad in ["", "   ", "\t\n"] {
+            let result = Span::<state::Active>::new(bad);
+            assert!(
+                matches!(&result, Err(OtelError::InvalidSpanName(msg)) if msg.contains("empty")),
+                "name {bad:?} must be rejected as InvalidSpanName"
+            );
+        }
+    }
+
+    #[test]
+    fn test_attribute_values_preserve_payload() {
+        assert_eq!(ValidAttributeValue::string("x"), Some(ValidAttributeValue::String("x".into())));
+        assert_eq!(ValidAttributeValue::int(-3), ValidAttributeValue::Int(-3));
+        assert_eq!(ValidAttributeValue::float(1.5), ValidAttributeValue::Float(1.5));
+        assert_ne!(ValidAttributeValue::bool(true), ValidAttributeValue::bool(false));
     }
 }

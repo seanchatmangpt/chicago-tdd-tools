@@ -1,4 +1,4 @@
-#![cfg(any(feature = "ledger", feature = "nato"))]
+#![cfg(feature = "ledger")]
 //! P15 ledger CLI-facing domain surface.
 //!
 //! This module is the single entry point the CLI consumes. It composes the
@@ -155,7 +155,7 @@ pub fn chain_error_to_ledger(err: ChainError) -> LedgerError {
     }
 }
 
-// ─── Dossier sealing (ledger + nato) ─────────────────────────────────────────
+// ─── Dossier sealing (nato, which implies ledger) ─────────────────────────────────────────
 
 /// Seal a dossier root with an ML-DSA-65 signer.
 ///
@@ -166,7 +166,7 @@ pub fn chain_error_to_ledger(err: ChainError) -> LedgerError {
 /// # Errors
 /// [`SealError`] from the sealing engine (custody, serialization, entropy
 /// refusal).
-#[cfg(all(feature = "ledger", feature = "nato"))]
+#[cfg(feature = "nato")]
 pub fn seal_dossier(
     builder_output: &DossierRoot,
     signer: &Signer,
@@ -179,7 +179,7 @@ pub fn seal_dossier(
 /// Semantics are exactly `signing::sealer::verify_sealed` (fail-closed,
 /// subject-binding-before-signature); this wrapper exists so the CLI has one
 /// import surface.
-#[cfg(all(feature = "ledger", feature = "nato"))]
+#[cfg(feature = "nato")]
 #[must_use = "an ignored verification verdict admits unverified dossiers"]
 pub fn verify_sealed_file(sealed: &SealedDossier, public_key: &[u8; 1952]) -> SealVerdict {
     verify_sealed(sealed, public_key)
@@ -259,7 +259,8 @@ pub fn exit_code(err: &LedgerError) -> u8 {
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
-#[cfg(all(test, feature = "ledger"))]
+// The whole module is gated by the crate-inner `#![cfg(feature = "ledger")]` above.
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::observability::receipt::ReceiptChainBuilder;
@@ -400,16 +401,5 @@ mod tests {
         let err = chain_verify(&chain).expect_err("broken link must fail");
         assert_eq!(exit_code(&err), LedgerExitCode::ChainBroken as u8);
         assert_eq!(err, LedgerError::ChainLinkMismatch { index: 1 });
-    }
-}
-
-#[cfg(all(test, feature = "nato", not(feature = "ledger")))]
-mod nato_only_tests {
-    use super::*;
-
-    #[test]
-    fn exit_code_values_are_distinct_and_stable_nato_view() {
-        assert_eq!(LedgerExitCode::Ok as u8, 0);
-        assert_eq!(LedgerExitCode::DigestMismatch as u8, 18);
     }
 }
