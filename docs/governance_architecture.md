@@ -1,12 +1,18 @@
 # Agent Governance Architecture
 
-This document describes the design and flow of the agent governance sub-system in Chicago TDD Tools. It details how laws are enforced at compile-time and runtime, and how diagnostics are routed through the global channel to various sinks.
+This document describes the design and flow of the agent governance sub-system in Chicago TDD Tools, and how diagnostics are routed through the global channel to sinks.
+
+**Implementation status (verified against `src/core/governance/channel.rs` and `src/core/governance/`):**
+- IMPLEMENTED: `register_sink`, `emit_diagnostic` (pushes to the queue while the channel is open), `close_channel` (drains the queue, builds `RunSummary`, calls each sink's `emit`/`close`), `register_domain`, `set_run_id`.
+- NOT IMPLEMENTED: compile-time enforcement. The only `macro_rules!` in `src/core/governance/` is `source_location` (`mod.rs:729`); no governance macro calls `compile_error!` or `panic!`.
+- NOT IMPLEMENTED: sector-stack validation and merge strategies in the channel. `register_sector_stack` stores the stack and strategy in channel state (`channel.rs:131-135`), but nothing reads `sector_stacks` or `merge_strategy`; `validate_artifact` is never called from `channel.rs`.
+- NOT IMPLEMENTED: queue capacity. `set_channel_capacity` writes `state.capacity`, which nothing reads.
 
 ## 1. Governance Loop Architecture
 
-The governance loop verifies that code modifications, metadata, and runtime execution conform to safety and regulatory laws. It operates in two phases:
-1. **Compile-Time Static Verification**: Scans token streams for forbidden constructs via governance macros.
-2. **Runtime Execution Verification**: Monitors artifact admission, sector validation stacks, and merge strategies during runtime execution.
+The governance loop is the intended design for verifying that artifacts conform to laws. Two phases are drawn below; see the implementation status above for which exist:
+1. **Compile-Time Static Verification** (NOT IMPLEMENTED): intended to scan token streams for forbidden constructs via governance macros.
+2. **Runtime Execution Verification** (PARTIAL): sector stacks and merge strategies are registered but not consulted by the channel (NOT IMPLEMENTED); only diagnostic queueing and sink delivery run.
 
 ```mermaid
 graph TD
@@ -15,17 +21,17 @@ graph TD
     
     %% Compile-Time Path
     subgraph Compile-Time ["Compile-Time Enforcement"]
-        Macros["Governance Diagnostics<br>(emit_diagnostic path)"]
-        CompileError["std::compile_error! / panic!"]
+        Macros["NOT IMPLEMENTED: governance macros<br>(no compile-time enforcement exists)"]
+        CompileError["NOT IMPLEMENTED: compile_error! / panic!"]
     end
 
     %% Runtime Path
     subgraph Runtime ["Runtime Verification Loop"]
         ArtifactAdmission["Artifact Verification / Admission"]
-        ValidateArtifact["validate_artifact()"]
-        SectorStacks["Sector Stacks<br>(ProcessIntelligenceSector, etc.)"]
-        MergeStrategy["Merge Strategy Resolver<br>(Strict, Lenient, Precedence, Custom)"]
-        VerdictResult["Validation Result & Conflict Detection"]
+        ValidateArtifact["validate_artifact()<br>(trait method; not called by the channel)"]
+        SectorStacks["Sector Stacks<br>(registered, never consulted by channel)"]
+        MergeStrategy["Merge Strategy<br>(stored, never applied by channel)"]
+        VerdictResult["NOT IMPLEMENTED in channel:<br>aggregate verdict & conflict detection"]
     end
 
     %% Global State & Output
@@ -45,7 +51,7 @@ graph TD
 
 ## 2. Diagnostic Data Flow
 
-Diagnostics are generated from macro assertion failures or schema validation conflicts. They are emitted to the global diagnostics channel which applies thread-safe synchronization and routes the reports to registered sinks (W27 probe: the capacity knob is write-only — no enforcement exists).
+Diagnostics are generated from macro assertion failures or schema validation conflicts. They are emitted to the global diagnostics channel which queues them under a mutex; sinks receive diagnostics only at `close_channel()` (`emit_diagnostic` does not call sinks). The capacity knob is write-only — no enforcement exists.
 
 ```mermaid
 graph LR
@@ -58,7 +64,7 @@ graph LR
     %% Channel
     subgraph ChannelSync ["Global Diagnostics Channel"]
         EmitDiag["emit_diagnostic(Diagnostic)"]
-        Queue["Global Queue<br>(Capacity Limited)"]
+        Queue["Global Queue<br>(unbounded; capacity knob is write-only)"]
         CloseChan["close_channel()"]
         RunSummary["Compile RunSummary<br>(andon_count, p_admitted, etc.)"]
     end
@@ -72,8 +78,7 @@ graph LR
     MacroFail -->|Emit Diagnostic| EmitDiag
     RuntimeValidation -->|Emit Diagnostic| EmitDiag
 
-    EmitDiag -->|unconditional queue push (W27 probe)| Queue
-    EmitDiag -->|queue push (no capacity check — W27 probe)| CustomSinks
+    EmitDiag -->|queue push while channel open, no capacity check| Queue
 
     Queue -->|On Close| CloseChan
     CloseChan -->|Summarize| RunSummary

@@ -36,9 +36,11 @@ LSP diagnostic mapping is planned; no runtime mapping ships today.
 ## Governance Arc
 
 The use of ANDON signals is the foundation of the Governance Arc. By making governance structural rather than instructional, we ensure that:
-1. Domain laws are enforceable at the source level.
-2. AI agents cannot self-certify artifacts that violate these laws.
-3. Institutional intelligence compounds over time as admission boundaries are refined.
+1. Domain laws are a convention: nothing in the crate blocks execution on `Severity::Andon`; the
+   consumer (agent or human) must treat it as a stop.
+2. AI agents are expected not to self-certify artifacts that violate these laws (convention, not
+   mechanically enforced).
+3. Institutional intelligence is intended to compound over time as admission boundaries are refined.
 
 ---
 *chicago-tdd-tools Governance Documentation*

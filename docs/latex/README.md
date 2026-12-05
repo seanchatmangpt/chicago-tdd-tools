@@ -19,7 +19,8 @@ the Chatman Equation perspective. The framework is the primary subject.
 ## Document Structure
 
 ### Main Document
-- **chicago-tdd-tools-formalization.tex** — Root document that includes all chapters and appendices
+- **chicago-tdd-tools-formalization.tex** — Root document; includes only chapters 01, 02, 03, 07.
+  Chapters 04, 05, 06, 08 and all appendices (`appendix/` absent) are commented-out stubs, not yet written.
 
 ### Chapters (currently 4 completed, 8 total planned)
 
@@ -247,14 +248,15 @@ chicago-tdd-tools-formalization.tex (root)
 └── README.md (this file)
 ```
 
-To include only specific chapters, edit the root document and comment out unwanted chapters:
+The root document already includes only the existing chapters; 04, 05, 06, 08 and the
+appendices are commented out because their files do not exist. To drop an existing chapter,
+comment out its line:
 
 ```latex
 % chicago-tdd-tools-formalization.tex
 \include{chapters/01-framework-overview}
 \include{chapters/02-core-primitives}
-\include{chapters/03-type-level-safety}
-% \include{chapters/04-advanced-testing}  % Skip this
+% \include{chapters/03-type-level-safety}  % Skip this
 \include{chapters/07-chatman-equation-realization}
 ```
 
