@@ -1,4 +1,4 @@
-//! Generate `spec-harness/CERTIFICATION.json` from real `cargo test` output.
+//! Generate `spec-harness/CERTIFICATION.toml` from real `cargo test` output.
 //!
 //! Usage:
 //!   cargo test --manifest-path spec-harness/Cargo.toml --lib 2>&1 \
@@ -8,8 +8,6 @@
 //! The tool REFUSES (exit nonzero, no receipt written) when stdin is empty or a
 //! registered theorem has no `ok`/`FAILED` line. It exits nonzero after writing
 //! the receipt if any theorem failed.
-
-#![allow(clippy::unwrap_used)]
 
 use chatman_spec_harness::{
     get_git_commit,
@@ -67,12 +65,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         results,
     );
 
-    let json_content = receipt.to_json()?;
-    println!("{json_content}");
+    let toml_content = receipt.to_toml()?;
+    print!("{toml_content}");
 
-    let output_path = "spec-harness/CERTIFICATION.json";
+    let output_path = "spec-harness/CERTIFICATION.toml";
     let mut file = File::create(output_path)?;
-    file.write_all(json_content.as_bytes())?;
+    file.write_all(toml_content.as_bytes())?;
 
     if receipt.fail_count > 0 {
         return Err(format!(

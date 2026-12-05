@@ -1,0 +1,10 @@
+spec_version = "ChatmanEquation-1.0"
+spec_git_hash = "unknown_commit"
+timestamp = 1796473868
+test_suite_version = "26.11.30"
+total_theorems = 17
+theorems_tested = 17
+pass_count = 17
+fail_count = 0
+coverage = 100.0
+merkle_root = "9a03e1c5b0713ffec9aa42a504220649bbe706357693bf1dc14288efdd16814d"

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A signed receipt proving spec conformance per SWARM_PLAN.md Section 1.3
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpecConformanceReceipt {
     /// Specification version being validated (e.g., "ChatmanEquation-1.0")
     pub spec_version: String,
@@ -107,14 +107,14 @@ impl SpecConformanceReceipt {
         Self::compute_merkle_root(results)
     }
 
-    /// Serialize receipt to JSON
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(self)
+    /// Serialize receipt to canonical TOML
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
     }
 
-    /// Deserialize receipt from JSON
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
+    /// Deserialize receipt from TOML
+    pub fn from_toml(toml_str: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(toml_str)
     }
 }
 
@@ -227,5 +227,27 @@ mod tests {
         assert_eq!(receipt.pass_count, 1);
         assert_eq!(receipt.coverage, 10.0);
         assert!(!receipt.merkle_root.is_empty());
+    }
+
+    #[test]
+    fn toml_roundtrip_is_deterministic_and_canonical() {
+        let results = vec![result("Thm-2.1", true), result("Thm-2.2", true)];
+        let receipt = SpecConformanceReceipt::new(
+            "ChatmanEquation-1.0".to_string(),
+            "deadbeef".to_string(),
+            "26.11.30".to_string(),
+            2,
+            results,
+        );
+
+        let encoded_a = receipt.to_toml().expect("TOML serialization succeeds");
+        let encoded_b = receipt.to_toml().expect("TOML serialization is deterministic");
+        assert_eq!(encoded_a, encoded_b);
+
+        let decoded =
+            SpecConformanceReceipt::from_toml(&encoded_a).expect("TOML deserialization succeeds");
+        assert_eq!(decoded, receipt);
+        assert!(encoded_a.contains("spec_version = \"ChatmanEquation-1.0\""));
+        assert!(SpecConformanceReceipt::from_toml("not = [valid toml").is_err());
     }
 }
