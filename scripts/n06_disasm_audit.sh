@@ -20,14 +20,13 @@
 set -u
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$repo_root"
+cd "$repo_root" || exit 1
 
 # Private lock space under the repo target/ dir: inherits rust-cache on CI
 # (a /tmp default was cold every run — CI-cost audit 2026-10-12) while
 # staying disjoint from the harness's own target lock.
 tdir="${CARGO_TARGET_DIR:-$repo_root/target/n06-lanes}"
 out="${N06_OUT:-docs/lanes/N06_disasm.json}"
-crate_name="chicago-tdd-tools"
 symbol_fragment="kernel_step"
 
 # ---------- tool availability (no hardcoded homebrew probes) ----------
@@ -74,12 +73,36 @@ elif ! wasm_target_installed; then
   wasm_skip=1
   echo "[n06] wasm tier SKIPPED: wasm32-unknown-unknown target not installed" >&2
 else
-  # Census over a purpose-built minimal wasm check crate: this repo ships no
-  # Gate-0 kernel artifact, so the tier audits the branchless kernel compiled
-  # for wasm32 instead (the same step_branchless body the native tier censuses).
-  echo "[n06] wasm tier: toolchain present but this repo ships no wasm kernel artifact; skipping census" >&2
-  wasm_json='"wasm": {"count": 0, "bound": 0, "skip_reason": {"ArtifactMissing": {"path": "no wasm kernel artifact in chicago-tdd-tools"}}}'
-  wasm_skip=1
+  # Census over a purpose-built minimal wasm check crate generated from the
+  # live step_branchless body (the same kernel the native tier censuses).
+  wdir="$tdir/wasm-kernel-$$"
+  rm -rf "$wdir"; mkdir -p "$wdir/src"
+  trap 'rm -rf "$wdir"' EXIT
+  {
+    echo '#![no_std]'
+    echo '#[panic_handler] fn ph(_: &core::panic::PanicInfo) -> ! { loop {} }'
+    awk '/^pub const fn step_branchless/ { f = 1 } f { print } f && /^}/ { exit }' src/conformance/pn64.rs
+    echo '#[no_mangle] #[inline(never)] pub extern "C" fn kernel_step(pn: u64, ocel: u64, m: u64) -> u64 { step_branchless(pn, ocel, m) }'
+  } > "$wdir/src/lib.rs"
+  printf '[package]\nname = "n06-wasm-kernel"\nversion = "0.0.0"\nedition = "2021"\n[lib]\ncrate-type = ["cdylib"]\n[profile.release]\npanic = "abort"\nopt-level = 3\n[workspace]\n' > "$wdir/Cargo.toml"
+  if CARGO_TARGET_DIR="$wdir/target" cargo build --release --target wasm32-unknown-unknown \
+       --manifest-path "$wdir/Cargo.toml" >/dev/null 2>&1; then
+    wasm_file="$wdir/target/wasm32-unknown-unknown/release/n06_wasm_kernel.wasm"
+    wdis="$("$wasm_objdump" -d "$wasm_file" 2>/dev/null || true)"
+    wbody="$(printf '%s\n' "$wdis" | awk '/kernel_step.*:$/ { f = 1; next } f && /^[0-9a-f]+ func\[/ { exit } f { print }')"
+    ctl="$(printf '%s\n' ' 000001: 0d 00 | br_if 0' | grep -cE '^ *[0-9a-f]+: [0-9a-f ]+\| +(br_if|br_table|if|br|loop|block)([^a-z_.]|$)' || true)"
+    [ "$ctl" = "1" ] || exit_fail "wasm census regex positive control did not fire"
+    winstr="$(printf '%s\n' "$wbody" | grep -cE '^ *[0-9a-f]+: ' || true)"
+    wcond="$(printf '%s\n' "$wbody" | grep -cE '^ *[0-9a-f]+: [0-9a-f ]+\| +(br_if|br_table|if|br|loop|block)([^a-z_.]|$)' || true)"
+    case "$winstr$wcond" in *[!0-9]*) exit_fail "wasm census counters are not integers" ;; esac
+    [ "$winstr" -gt 0 ] || exit_fail "wasm census counted zero instructions in kernel_step"
+    wasm_json="\"wasm\": {\"count\": $wcond, \"bound\": 0}"
+    if [ "$wcond" -ne 0 ]; then
+      exit_fail "wasm tier: $wcond control-flow instructions in kernel_step (bound 0)"
+    fi
+  else
+    exit_fail "wasm32 kernel build failed with toolchain present (see cargo build in $wdir)"
+  fi
 fi
 
 # ---------- Tier 2: native ----------
@@ -90,7 +113,7 @@ CARGO_TARGET_DIR="$tdir" cargo rustc --lib \
   --features nato --release -- --emit=asm >/dev/null 2>&1 \
   || exit_fail "cargo rustc --emit=asm failed (lib, --features nato)"
 
-sfile="$(ls -t "$tdir"/release/deps/chicago_tdd_tools-*.s 2>/dev/null | head -1)"
+sfile="$(python3 -c 'import glob, os, sys; fs = glob.glob(sys.argv[1]); print(max(fs, key=os.path.getmtime) if fs else "")' "$tdir/release/deps/chicago_tdd_tools-*.s")"
 [ -n "$sfile" ] || exit_fail "no asm file emitted under $tdir/release/deps"
 
 # Extract the kernel_step function body: from its label definition through
@@ -102,15 +125,40 @@ body="$(awk -v frag="$symbol_fragment" '
 ' "$sfile")"
 [ -n "$body" ] || exit_fail "kernel_step symbol not found in $sfile"
 
-native_cond="$(
-  printf '%s\n' "$body" | grep -cE '^[[:space:]]*(b\.[a-z]{2}|cbz|cbnz|tbz|tbnz)[[:space:]]' || true
-)"
+host_arch="$(uname -m)"
+case "$host_arch" in
+  arm64|aarch64)
+    arch_label="arm64"
+    cond_re='^[[:space:]]*(b\.[a-z]{2}|cbz|cbnz|tbz|tbnz)[[:space:]]'
+    uncond_re='^[[:space:]]*b[[:space:]]'
+    ret_re='^[[:space:]]*ret[[:space:]]*$'
+    ;;
+  x86_64|amd64)
+    arch_label="x86_64"
+    # Every jcc mnemonic (j + cc) except jmp, plus loop*/jrcxz/jecxz.
+    cond_re='^[[:space:]]*(j(a|ae|b|be|c|e|g|ge|l|le|na|nae|nb|nbe|nc|ne|ng|nge|nl|nle|no|np|ns|nz|o|p|pe|po|s|z)|loop|loope|loopne|loopz|loopnz|jrcxz|jecxz)[[:space:]]'
+    uncond_re='^[[:space:]]*jmp[[:space:]]'
+    ret_re='^[[:space:]]*retq?[[:space:]]*$'
+    ;;
+  *)
+    exit_fail "unsupported host arch '$host_arch': no branch-mnemonic set for native census (supported: arm64/aarch64, x86_64)"
+    ;;
+esac
+
+native_cond="$(printf '%s\n' "$body" | grep -cE "$cond_re" || true)"
 case "$native_cond" in
   ''|*[!0-9]*) exit_fail "native census did not yield an integer count" ;;
 esac
-native_uncond="$(printf '%s\n' "$body" | grep -cE '^[[:space:]]*b[[:space:]]' || true)"
-native_ret="$(printf '%s\n' "$body" | grep -cE '^[[:space:]]*ret[[:space:]]*$' || true)"
-instr_total="$(printf '%s\n' "$body" | grep -cE '^[[:space:]]*[a-z][a-z0-9.]*' || true)"
+native_uncond="$(printf '%s\n' "$body" | grep -cE "$uncond_re" || true)"
+native_ret="$(printf '%s\n' "$body" | grep -cE "$ret_re" || true)"
+instr_total="$(printf '%s\n' "$body" | grep -cE '^[[:space:]]+[a-z][a-z0-9.]*' || true)"
+case "$instr_total$native_uncond$native_ret" in
+  *[!0-9]*) exit_fail "native census counters are not integers" ;;
+esac
+# A census over zero instructions (or a body with no return) counted nothing:
+# a zero branch count from it is vacuous, not a pass.
+[ "$instr_total" -gt 0 ] || exit_fail "native census counted zero instructions in kernel_step ($arch_label)"
+[ "$native_ret" -gt 0 ] || exit_fail "native census found no return in kernel_step body ($arch_label): body extraction incomplete"
 
 native_json="\"native\": {\"count\": $native_cond, \"bound\": 0}"
 
@@ -127,9 +175,9 @@ fi
 
 mkdir -p "$(dirname "$out")"
 python3 - "$out" "$status" "$wasm_json" "$native_json" \
-  "$native_uncond" "$native_ret" "$instr_total" "$sfile" "$reason" <<'EOF'
+  "$native_uncond" "$native_ret" "$instr_total" "$sfile" "$reason" "$arch_label" <<'EOF'
 import json, sys, datetime
-out, status, wasm_json, native_json, nb, nr, ni, sfile, reason = sys.argv[1:10]
+out, status, wasm_json, native_json, nb, nr, ni, sfile, reason, arch = sys.argv[1:11]
 tiers = {}
 tiers["wasm"] = json.loads("{" + wasm_json + "}")["wasm"]
 tiers["native"] = json.loads("{" + native_json + "}")["native"]
@@ -137,7 +185,7 @@ tiers["native"]["unconditional_b"] = int(nb)
 tiers["native"]["ret"] = int(nr)
 tiers["native"]["instruction_count"] = int(ni)
 tiers["native"]["asm_source"] = sfile
-tiers["native"]["tool"] = "compiler-emitted .s text census (arm64)"
+tiers["native"]["tool"] = "compiler-emitted .s text census (" + arch + ")"
 receipt = {
     "lane": "N06",
     "status": status,
@@ -152,6 +200,11 @@ receipt = {
 }
 if reason:
     receipt["reason"] = reason
+# Hoist tier censuses to the top level (N06Receipt.wasm / .native).
+for name in ("wasm", "native"):
+    t = tiers.get(name)
+    if isinstance(t, dict):
+        receipt[name] = {k: t[k] for k in ("count", "bound", "skip_reason") if k in t}
 if status == "SKIPPED":
     # Hoist the skipped tier's typed reason to the top level so the Rust
     # court (N06Receipt::accepted) sees a typed skip_reason.

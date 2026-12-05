@@ -24,14 +24,54 @@ BUILD_ROOT_B="$CRATE_ROOT/target/nato-repro-b"
 
 cd "$CRATE_ROOT"
 
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r\t'
+}
+
+# Dirty-tree refusal: a receipt bound to HEAD is meaningless over uncommitted edits.
+DIRTY_JSON="null"
+if git -C "$CRATE_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  if [[ -n "$(git -C "$CRATE_ROOT" status --porcelain)" ]]; then
+    if [[ "${CTT_REPRO_ALLOW_DIRTY:-0}" != "1" ]]; then
+      echo "[nato-repro] REFUSED: working tree is dirty; commit or set CTT_REPRO_ALLOW_DIRTY=1" >&2
+      exit 3
+    fi
+    DIRTY_JSON="true"
+  else
+    DIRTY_JSON="false"
+  fi
+fi
+
+rm -rf "$BUILD_ROOT_A" "$BUILD_ROOT_B"
+
+# Per-root CARGO_ENCODED_RUSTFLAGS (0x1f-separated): appends to any ambient
+# flags and remaps the source root and this build's target root to fixed
+# prefixes so embedded absolute paths do not differ between roots. Later
+# --remap-path-prefix wins, so the (nested) target root comes last.
+encoded_flags_for() {
+  local troot="$1" sep=$'\x1f' base="" f
+  if [[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
+    base="$CARGO_ENCODED_RUSTFLAGS"
+  elif [[ -n "${RUSTFLAGS:-}" ]]; then
+    for f in $RUSTFLAGS; do base+="${base:+$sep}$f"; done
+  fi
+  printf '%s' "${base:+$base$sep}--remap-path-prefix=$CRATE_ROOT=/build${sep}--remap-path-prefix=$troot=/build/target"
+}
+
+build_in() {
+  local troot="$1"
+  CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$troot" CARGO_ENCODED_RUSTFLAGS="$(encoded_flags_for "$troot")" \
+    cargo build --locked --features nato >/dev/null
+}
+
 echo "[nato-repro] build A (clean target root)"
-CARGO_TARGET_DIR="$BUILD_ROOT_A" cargo build --locked >/dev/null
+build_in "$BUILD_ROOT_A"
 echo "[nato-repro] build B (clean target root, independent)"
-CARGO_TARGET_DIR="$BUILD_ROOT_B" cargo build --locked >/dev/null
+build_in "$BUILD_ROOT_B"
 
 # Primary artifact: the rlib of this crate (same profile in both roots).
-ART_A="$(ls "$BUILD_ROOT_A"/debug/libchicago_tdd_tools*.rlib 2>/dev/null | head -n 1 || true)"
-ART_B="$(ls "$BUILD_ROOT_B"/debug/libchicago_tdd_tools*.rlib 2>/dev/null | head -n 1 || true)"
+ART_A="$(find "$BUILD_ROOT_A/debug" -maxdepth 1 -name 'libchicago_tdd_tools*.rlib' 2>/dev/null | sort | head -n 1 || true)"
+ART_B="$(find "$BUILD_ROOT_B/debug" -maxdepth 1 -name 'libchicago_tdd_tools*.rlib' 2>/dev/null | sort | head -n 1 || true)"
 
 if [[ -z "$ART_A" || -z "$ART_B" ]]; then
   echo "[nato-repro] FATAL: primary rlib not found in one of the build roots" >&2
@@ -46,20 +86,30 @@ fi
 
 SHA_A="$(shasum -a 256 "$ART_A" | awk '{print $1}')"
 SHA_B="$(shasum -a 256 "$ART_B" | awk '{print $1}')"
-RUSTC_VER="$(rustc --version)"
-CARGO_VER="$(cargo --version)"
+RUSTC_VER="$(json_escape "$(rustc --version)")"
+CARGO_VER="$(json_escape "$(cargo --version)")"
 
 mkdir -p "$(dirname "$RECEIPT_OUT")"
+
+# Bind the receipt to the git HEAD it was built from (N19 check_binding).
+# Outside a git repo (or no resolvable HEAD) emit JSON null.
+if HEAD_SHA_RAW="$(git -C "$CRATE_ROOT" rev-parse HEAD 2>/dev/null)" && [[ -n "$HEAD_SHA_RAW" ]]; then
+  HEAD_SHA_JSON="\"$HEAD_SHA_RAW\""
+else
+  HEAD_SHA_JSON="null"
+fi
 
 cat > "$RECEIPT_OUT" <<EOF
 {
   "receipt_kind": "nato_reproducible_build",
+  "head_sha": $HEAD_SHA_JSON,
+  "dirty": $DIRTY_JSON,
   "artifact_a": "$(basename "$ART_A")",
   "artifact_b": "$(basename "$ART_B")",
   "sha256_a": "$SHA_A",
   "sha256_b": "$SHA_B",
   "byte_identical": $BYTE_IDENTICAL,
-  "comparison_method": "cmp + sha256 (both roots clean, --locked)",
+  "comparison_method": "cmp + sha256 (both roots clean, --locked, --remap-path-prefix per root)",
   "toolchain": {
     "rustc": "$RUSTC_VER",
     "cargo": "$CARGO_VER",

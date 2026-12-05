@@ -12,6 +12,17 @@ echo ""
 # Use --document-private-items to check all items (not just public)
 # Filter for missing_docs warnings
 DOC_OUTPUT=$(timeout 90s cargo doc --no-deps --all-features --document-private-items 2>&1)
+DOC_RC=$?
+
+if [ "$DOC_RC" -ne 0 ]; then
+    echo "$DOC_OUTPUT" | tail -20
+    if [ "$DOC_RC" -eq 124 ]; then
+        echo "❌ cargo doc timed out after 90s" >&2
+    else
+        echo "❌ cargo doc failed (exit $DOC_RC)" >&2
+    fi
+    exit 1
+fi
 
 # Count missing documentation warnings
 MISSING_DOCS=$(echo "$DOC_OUTPUT" | grep -c "missing documentation" 2>/dev/null | head -1 || echo "0")
