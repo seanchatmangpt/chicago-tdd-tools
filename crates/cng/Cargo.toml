@@ -1,0 +1,9 @@
+[package]
+name = "cng"
+version = "26.11.30"
+edition = "2021"
+publish = false
+description = "ggen-generated OTel/Weaver telemetry constants and ActivityExecuted event"
+
+# Standalone: never joins the root chicago-tdd-tools workspace.
+[workspace]
