@@ -1,0 +1,325 @@
+# 25-manifest-admission.ttl -- rig manifest (schema id ctdd.rig.v1) as oslc_qm:TestPlan and
+# p-plan:Plan, rig stages as p-plan:Step, and SHACL admission shapes mirroring
+# RigManifest::admit() (src/rig_compiler/manifest.rs: validate_envelopes, validate_contracts,
+# resolve_nato_courts).
+# Public namespaces only. Named nodes are ni:///blake3;PLACEHOLDER-manifest-<slug> IRIs, blank
+# nodes, or the court criterion IRIs ni:///blake3;PLACEHOLDER-N01..N20 (canonical earl:TestCriterion
+# per court, one node each; 40-courts.ttl adds labels and earl:test links on these same IRIs and
+# uses -assertion / -package IRIs only for its own non-criterion nodes).
+# Uncertain terms: # VERIFY-AGAINST-SPEC.
+
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:      <http://www.w3.org/ns/shacl#> .
+@prefix earl:    <http://www.w3.org/ns/earl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix p-plan:  <http://purl.org/net/p-plan#> .
+@prefix oslc_qm: <http://open-services.net/ns/qm#> .
+@prefix oslc_rm: <http://open-services.net/ns/rm#> .
+@prefix qudt:    <http://qudt.org/schema/qudt/> .
+@prefix m:       <ni:///blake3;PLACEHOLDER-manifest-> .
+
+m:prefix-decl a owl:Ontology ;
+    rdfs:label "Rig manifest admission (OSLC-QM / P-PLAN / SHACL)" ;
+    sh:declare
+      [ sh:prefix "rdf"     ; sh:namespace "http://www.w3.org/1999/02/22-rdf-syntax-ns#"^^xsd:anyURI ] ,
+      [ sh:prefix "rdfs"    ; sh:namespace "http://www.w3.org/2000/01/rdf-schema#"^^xsd:anyURI ] ,
+      [ sh:prefix "xsd"     ; sh:namespace "http://www.w3.org/2001/XMLSchema#"^^xsd:anyURI ] ,
+      [ sh:prefix "dcterms" ; sh:namespace "http://purl.org/dc/terms/"^^xsd:anyURI ] ,
+      [ sh:prefix "p-plan"  ; sh:namespace "http://purl.org/net/p-plan#"^^xsd:anyURI ] ,
+      [ sh:prefix "oslc_qm" ; sh:namespace "http://open-services.net/ns/qm#"^^xsd:anyURI ] ,
+      [ sh:prefix "oslc_rm" ; sh:namespace "http://open-services.net/ns/rm#"^^xsd:anyURI ] ,
+      [ sh:prefix "qudt"    ; sh:namespace "http://qudt.org/schema/qudt/"^^xsd:anyURI ] ,
+      [ sh:prefix "sh"      ; sh:namespace "http://www.w3.org/ns/shacl#"^^xsd:anyURI ] .
+
+# ---------------------------------------------------------------------------
+# Manifest = oslc_qm:TestPlan and p-plan:Plan (dual typing; no private subclass)
+# Budgets are dcterms:requires blank nodes: dcterms:identifier names the budget,
+# rdf:value carries the integer. Gap: no public "tick budget"/"WCET budget"/"max stack"
+# predicate exists.
+# ---------------------------------------------------------------------------
+m:aerospace-rig a oslc_qm:TestPlan , p-plan:Plan ;
+    rdfs:label "Aerospace rig manifest" ;
+    dcterms:identifier "airbus-psyc-flight-control-rig" ;      # RigHeader.id
+    dcterms:conformsTo "ctdd.rig.v1" ;                         # RIG_SCHEMA_VERSION
+    oslc_qm:validatesRequirementCollection m:aerospace-requirements ;
+    dcterms:requires
+      [ dcterms:identifier "tick_budget_us"   ; rdf:value 10000 ] ,
+      [ dcterms:identifier "wcet_budget_us"   ; rdf:value 4500 ] ,
+      [ dcterms:identifier "max_stack_bytes"  ; rdf:value 65536 ] ;
+    dcterms:references
+      <ni:///blake3;PLACEHOLDER-N01> , <ni:///blake3;PLACEHOLDER-N02> , <ni:///blake3;PLACEHOLDER-N04> ,
+      <ni:///blake3;PLACEHOLDER-N08> , <ni:///blake3;PLACEHOLDER-N09> , <ni:///blake3;PLACEHOLDER-N11> ,
+      <ni:///blake3;PLACEHOLDER-N12> , <ni:///blake3;PLACEHOLDER-N13> , <ni:///blake3;PLACEHOLDER-N16> ,
+      <ni:///blake3;PLACEHOLDER-N17> , <ni:///blake3;PLACEHOLDER-N18> , <ni:///blake3;PLACEHOLDER-N20> .
+      # dcterms:references = courts selected (mirrors AdversarialSpec.nato_courts)
+
+m:aerospace-requirements a oslc_rm:RequirementCollection ;
+    dcterms:title "Aerospace flight-control envelopes and contracts" ;
+    dcterms:hasPart m:env-aoa , m:env-load-factor , m:env-pitch-cmd .
+
+# ---------------------------------------------------------------------------
+# Safety envelopes: oslc_rm:Requirement; bounds use qudt:minInclusive / qudt:maxInclusive
+# (data predicates, not SHACL constraint parameters); signal = dcterms:subject;
+# fail-closed action = dcterms:type literal.
+# ---------------------------------------------------------------------------
+m:env-aoa a oslc_rm:Requirement ;
+    dcterms:identifier "env-aoa" ; dcterms:subject "aoa_deg" ;
+    qudt:minInclusive "-5.0"^^xsd:double ; qudt:maxInclusive "15.0"^^xsd:double ;
+    dcterms:type "RevertToAlternateLaw" .
+m:env-load-factor a oslc_rm:Requirement ;
+    dcterms:identifier "env-load-factor" ; dcterms:subject "load_factor_g" ;
+    qudt:minInclusive "-1.0"^^xsd:double ; qudt:maxInclusive "2.5"^^xsd:double ;
+    dcterms:type "RevertToAlternateLaw" .
+m:env-pitch-cmd a oslc_rm:Requirement ;
+    dcterms:identifier "env-pitch-cmd" ; dcterms:subject "pitch_cmd_deg" ;
+    qudt:minInclusive "-30.0"^^xsd:double ; qudt:maxInclusive "30.0"^^xsd:double ;
+    dcterms:type "RevertToAlternateLaw" .
+
+# ---------------------------------------------------------------------------
+# Typed variables (data flowing between stages)
+# ---------------------------------------------------------------------------
+m:var-sut-tree          a p-plan:Variable ; rdfs:label "external SUT source tree (unmodified)" ;
+    p-plan:isOutputVarOf m:step-sut-intake .
+m:var-cartography       a p-plan:Variable ; rdfs:label "source cartography + BLAKE3 Merkle census" .
+m:var-guest-artifact    a p-plan:Variable ; rdfs:label "out-of-tree guest build artifact (SutArtifactKind)" .
+m:var-positive-control  a p-plan:Variable ; rdfs:label "saboteur verdict (defect must be refused)" .
+m:var-telemetry-frames  a p-plan:Variable ; rdfs:label "TelemetryFrame stream (iron/copper/power bird)" .
+m:var-bird-report       a p-plan:Variable ; rdfs:label "BirdExecutionReport" .
+m:var-telemetry-summary a p-plan:Variable ; rdfs:label "TelemetrySummary (Welford/EWMA/CUSUM, digest)" .
+m:var-sealed-dossier    a p-plan:Variable ; rdfs:label "sealed dossier (CTRT 352-byte records, ML-DSA)" .
+
+# ---------------------------------------------------------------------------
+# Stages as p-plan:Step (DAG via p-plan:isPrecededBy)
+# ---------------------------------------------------------------------------
+m:step-sut-intake a p-plan:Step ;
+    rdfs:label "SUT Intake" ;
+    p-plan:isStepOfPlan m:aerospace-rig .
+
+m:step-cartography a p-plan:Step ;
+    rdfs:label "Cartography" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-sut-intake ;
+    p-plan:hasInputVar m:var-sut-tree .
+m:var-cartography p-plan:isOutputVarOf m:step-cartography .
+
+m:step-guest-build a p-plan:Step ;
+    rdfs:label "Out-of-Tree Guest Build" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-cartography ;
+    p-plan:hasInputVar m:var-cartography .
+m:var-guest-artifact p-plan:isOutputVarOf m:step-guest-build .
+
+m:step-saboteur a p-plan:Step ;
+    rdfs:label "Saboteur Positive Control" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-guest-build ;
+    p-plan:hasInputVar m:var-guest-artifact .
+m:var-positive-control p-plan:isOutputVarOf m:step-saboteur .
+
+m:step-iron-bird a p-plan:Step ;
+    rdfs:label "Iron Bird Execution" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-saboteur ;
+    p-plan:hasInputVar m:var-guest-artifact , m:var-positive-control .
+m:step-copper-bird a p-plan:Step ;
+    rdfs:label "Copper Bird Execution" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-iron-bird ;
+    p-plan:hasInputVar m:var-guest-artifact .
+m:step-power-bird a p-plan:Step ;
+    rdfs:label "Power Bird Execution" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-copper-bird ;
+    p-plan:hasInputVar m:var-guest-artifact .
+m:var-telemetry-frames p-plan:isOutputVarOf m:step-iron-bird , m:step-copper-bird , m:step-power-bird .
+m:var-bird-report      p-plan:isOutputVarOf m:step-power-bird .
+
+m:step-sentinel a p-plan:Step ;
+    rdfs:label "Statistical Sentinel" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-power-bird ;
+    p-plan:hasInputVar m:var-telemetry-frames , m:var-bird-report .
+m:var-telemetry-summary p-plan:isOutputVarOf m:step-sentinel .
+
+m:step-sealing a p-plan:Step ;
+    rdfs:label "Sealing" ;
+    p-plan:isStepOfPlan m:aerospace-rig ;
+    p-plan:isPrecededBy m:step-sentinel ;
+    p-plan:hasInputVar m:var-telemetry-summary , m:var-cartography .
+m:var-sealed-dossier p-plan:isOutputVarOf m:step-sealing .
+
+# ---------------------------------------------------------------------------
+# Courts N01..N20 as earl:TestCriterion with content-addressed IRIs (RFC 6920 ni: form).
+# Projection stamps real BLAKE3 digests; VERIFY-AGAINST-SPEC for blake3 registration.
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-N01> a earl:TestCriterion ; dcterms:identifier "N01" .
+<ni:///blake3;PLACEHOLDER-N02> a earl:TestCriterion ; dcterms:identifier "N02" .
+<ni:///blake3;PLACEHOLDER-N03> a earl:TestCriterion ; dcterms:identifier "N03" .
+<ni:///blake3;PLACEHOLDER-N04> a earl:TestCriterion ; dcterms:identifier "N04" .
+<ni:///blake3;PLACEHOLDER-N05> a earl:TestCriterion ; dcterms:identifier "N05" .
+<ni:///blake3;PLACEHOLDER-N06> a earl:TestCriterion ; dcterms:identifier "N06" .
+<ni:///blake3;PLACEHOLDER-N07> a earl:TestCriterion ; dcterms:identifier "N07" .
+<ni:///blake3;PLACEHOLDER-N08> a earl:TestCriterion ; dcterms:identifier "N08" .
+<ni:///blake3;PLACEHOLDER-N09> a earl:TestCriterion ; dcterms:identifier "N09" .
+<ni:///blake3;PLACEHOLDER-N10> a earl:TestCriterion ; dcterms:identifier "N10" .
+<ni:///blake3;PLACEHOLDER-N11> a earl:TestCriterion ; dcterms:identifier "N11" .
+<ni:///blake3;PLACEHOLDER-N12> a earl:TestCriterion ; dcterms:identifier "N12" .
+<ni:///blake3;PLACEHOLDER-N13> a earl:TestCriterion ; dcterms:identifier "N13" .
+<ni:///blake3;PLACEHOLDER-N14> a earl:TestCriterion ; dcterms:identifier "N14" .
+<ni:///blake3;PLACEHOLDER-N15> a earl:TestCriterion ; dcterms:identifier "N15" .
+<ni:///blake3;PLACEHOLDER-N16> a earl:TestCriterion ; dcterms:identifier "N16" .
+<ni:///blake3;PLACEHOLDER-N17> a earl:TestCriterion ; dcterms:identifier "N17" .
+<ni:///blake3;PLACEHOLDER-N18> a earl:TestCriterion ; dcterms:identifier "N18" .
+<ni:///blake3;PLACEHOLDER-N19> a earl:TestCriterion ; dcterms:identifier "N19" .
+<ni:///blake3;PLACEHOLDER-N20> a earl:TestCriterion ; dcterms:identifier "N20" .
+
+# ---------------------------------------------------------------------------
+# SHACL admission shapes (blank-node shapes; no private classes)
+# ---------------------------------------------------------------------------
+
+# Envelope admission (validate_envelopes): min < max strictly, finite, fail-closed action.
+[] a sh:NodeShape ;
+    rdfs:label "Envelope admission shape" ;
+    sh:targetClass oslc_rm:Requirement ;
+    sh:property [
+        sh:order 0 ;
+        sh:path qudt:minInclusive ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:double ;
+        sh:minInclusive -1.0e12 ; sh:maxInclusive 1.0e12 ;       # finite: refuses NaN/INF
+        sh:lessThan qudt:maxInclusive ;                          # min < max (strict)
+        sh:message "inverted or equal bounds: min bound must be strictly less than max bound (InvalidEnvelopeBounds)"
+    ] ;
+    sh:property [
+        sh:order 1 ;
+        sh:path qudt:maxInclusive ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:double ;
+        sh:minInclusive -1.0e12 ; sh:maxInclusive 1.0e12 ;
+        sh:message "max bound must be one finite xsd:double"
+    ] ;
+    sh:property [ sh:order 2 ; sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:order 3 ; sh:path dcterms:subject ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path dcterms:type ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ( "Scram" "RevertToAlternateLaw" "HaltActuator" )
+    ] .
+
+# Contracts admission (validate_contracts + resolve_nato_courts) on the manifest plan.
+[] a sh:NodeShape ;
+    rdfs:label "Contracts admission shape" ;
+    sh:targetClass oslc_qm:TestPlan ;
+    sh:property [
+        sh:order 0 ;
+        sh:path dcterms:requires ; sh:minCount 3 ; sh:maxCount 3 ;
+        sh:message "manifest carries exactly tick_budget_us, wcet_budget_us, max_stack_bytes budgets"
+    ] ;
+    sh:property [
+        sh:order 1 ;
+        sh:path dcterms:references ; sh:minCount 1 ;              # EmptyNatoCourts refusal
+        sh:nodeKind sh:IRI ;
+        sh:in ( <ni:///blake3;PLACEHOLDER-N01> <ni:///blake3;PLACEHOLDER-N02> <ni:///blake3;PLACEHOLDER-N03>
+                <ni:///blake3;PLACEHOLDER-N04> <ni:///blake3;PLACEHOLDER-N05> <ni:///blake3;PLACEHOLDER-N06>
+                <ni:///blake3;PLACEHOLDER-N07> <ni:///blake3;PLACEHOLDER-N08> <ni:///blake3;PLACEHOLDER-N09>
+                <ni:///blake3;PLACEHOLDER-N10> <ni:///blake3;PLACEHOLDER-N11> <ni:///blake3;PLACEHOLDER-N12>
+                <ni:///blake3;PLACEHOLDER-N13> <ni:///blake3;PLACEHOLDER-N14> <ni:///blake3;PLACEHOLDER-N15>
+                <ni:///blake3;PLACEHOLDER-N16> <ni:///blake3;PLACEHOLDER-N17> <ni:///blake3;PLACEHOLDER-N18>
+                <ni:///blake3;PLACEHOLDER-N19> <ni:///blake3;PLACEHOLDER-N20> ) ;
+        sh:message "unknown court URI refused (UnknownNatoCourt); must be one of N01..N20"
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path oslc_qm:validatesRequirementCollection ; sh:minCount 1 ;
+        sh:class oslc_rm:RequirementCollection
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-manifest-prefix-decl> ;
+        sh:message "each budget must be a positive xsd:integer: tick_budget_us, wcet_budget_us, max_stack_bytes (InvalidBudget)" ;
+        sh:select """SELECT $this ?id WHERE {
+            $this a <http://open-services.net/ns/qm#TestPlan> .
+            { BIND("tick_budget_us" AS ?id) } UNION { BIND("wcet_budget_us" AS ?id) }
+              UNION { BIND("max_stack_bytes" AS ?id) }
+            FILTER ( ?id IN ( "tick_budget_us", "wcet_budget_us", "max_stack_bytes" ) )
+            FILTER NOT EXISTS {
+              $this dcterms:requires ?b .
+              ?b dcterms:identifier ?id ; rdf:value ?v .
+              FILTER ( datatype(?v) = xsd:integer && ?v > 0 ) } }"""
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-manifest-prefix-decl> ;
+        sh:message "wcet_budget_us must be <= tick_budget_us (WCET <= frame period; InvalidBudget)" ;
+        sh:select """SELECT $this WHERE {
+            $this dcterms:requires ?w , ?t .
+            ?w dcterms:identifier "wcet_budget_us" ; rdf:value ?wv .
+            ?t dcterms:identifier "tick_budget_us" ; rdf:value ?tv .
+            FILTER ( ?wv > ?tv ) }"""
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-manifest-prefix-decl> ;
+        sh:message "manifest requires at least one envelope (EmptyEnvelopes)" ;
+        sh:select """SELECT $this WHERE {
+            FILTER NOT EXISTS {
+              $this <http://open-services.net/ns/qm#validatesRequirementCollection> ?c .
+              ?c dcterms:hasPart ?e .
+              ?e a <http://open-services.net/ns/rm#Requirement> . } }"""
+    ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "Court criterion shape" ;
+    sh:targetClass earl:TestCriterion ;
+    sh:property [ sh:order 0 ; sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:pattern "^N(0[1-9]|1[0-9]|20)$" ] .
+
+# Court identity uniqueness: two distinct criteria must not share a dcterms:identifier.
+[] a sh:NodeShape ;
+    rdfs:label "Court criterion identifier uniqueness shape" ;
+    sh:targetClass earl:TestCriterion ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "two distinct earl:TestCriterion nodes share one dcterms:identifier (court identity split)" ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-manifest-prefix-decl> ;
+        sh:select """SELECT $this ?id WHERE {
+            $this <http://purl.org/dc/terms/identifier> ?id .
+            ?other <http://purl.org/dc/terms/identifier> ?id ;
+                   a <http://www.w3.org/ns/earl#TestCriterion> .
+            FILTER ( ?other != $this ) }"""
+    ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "Stage shape" ;
+    sh:targetClass p-plan:Step ;
+    sh:property [ sh:order 0 ; sh:path p-plan:isStepOfPlan ; sh:minCount 1 ; sh:class p-plan:Plan ] ;
+    sh:property [ sh:order 1 ; sh:path p-plan:hasInputVar ; sh:class p-plan:Variable ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "Variable shape" ;
+    sh:targetClass p-plan:Variable ;
+    sh:property [ sh:order 0 ; sh:path p-plan:isOutputVarOf ; sh:minCount 1 ; sh:class p-plan:Step ;
+                  sh:message "every rig variable is produced by at least one stage (every producer must be a p-plan:Step)" ] .
+
+# Stage order guard: the eight mandated stages exist on the plan.
+[] a sh:NodeShape ;
+    rdfs:label "Plan stage shape" ;
+    sh:targetClass oslc_qm:TestPlan ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "plan lacks one of the mandated rig stages" ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-manifest-prefix-decl> ;
+        sh:select """SELECT $this ?label WHERE {
+            $this a <http://open-services.net/ns/qm#TestPlan> .
+            { BIND("Cartography" AS ?label) } UNION { BIND("Out-of-Tree Guest Build" AS ?label) }
+              UNION { BIND("Saboteur Positive Control" AS ?label) }
+              UNION { BIND("Iron Bird Execution" AS ?label) }
+              UNION { BIND("Copper Bird Execution" AS ?label) }
+              UNION { BIND("Power Bird Execution" AS ?label) }
+              UNION { BIND("Statistical Sentinel" AS ?label) } UNION { BIND("Sealing" AS ?label) }
+            FILTER ( ?label IN ( "Cartography", "Out-of-Tree Guest Build", "Saboteur Positive Control",
+                                 "Iron Bird Execution", "Copper Bird Execution", "Power Bird Execution",
+                                 "Statistical Sentinel", "Sealing" ) )
+            FILTER NOT EXISTS {
+              ?s <http://purl.org/net/p-plan#isStepOfPlan> $this ;
+                 <http://www.w3.org/2000/01/rdf-schema#label> ?label . } }"""
+    ] .

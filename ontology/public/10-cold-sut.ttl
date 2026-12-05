@@ -1,0 +1,232 @@
+@prefix rdf:      <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:     <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:      <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:      <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:       <http://www.w3.org/ns/shacl#> .
+@prefix prov:     <http://www.w3.org/ns/prov#> .
+@prefix spdx-core: <https://spdx.org/rdf/3.0.1/terms/Core/> .
+@prefix spdx-sw:  <https://spdx.org/rdf/3.0.1/terms/Software/> .
+@prefix spdx-sec: <https://spdx.org/rdf/3.0.1/terms/Security/> .
+@prefix oslc_qm:  <http://open-services.net/ns/qm#> .
+
+# Plane 1: cold SUT shapes. Local names marked VERIFY-AGAINST-SPEC are
+# recalled from SPDX 3.0.1 model, not checked against the published RDF.
+
+[] a owl:Ontology ;
+  rdfs:comment "Plane 1 cold-SUT shapes; ontology IRI (ni:///blake3;...) stamped at projection time." .
+
+# --- Hash value (blake3, 64 lowercase hex) ---
+[] a sh:NodeShape ;
+  sh:name "Blake3Hash" ;
+  sh:targetClass spdx-core:Hash ;                                  # VERIFY-AGAINST-SPEC
+  sh:property [
+    sh:path spdx-core:algorithm ;                                   # VERIFY-AGAINST-SPEC
+    sh:order 1 ;
+    sh:minCount 1 ; sh:maxCount 1
+  ] ;
+  sh:property [
+    sh:path spdx-core:hashValue ;                                   # VERIFY-AGAINST-SPEC
+    sh:order 2 ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:datatype xsd:string
+  ] ;
+  # ONE rule (SPDX 3.0.1 HashAlgorithm has no published blake3 individual): blake3 is modelled as
+  # algorithm HashAlgorithm/other + spdx-core:comment "blake3" (IntegrityMethod.comment).
+  # Every branch requires BOTH the algorithm AND its value pattern; unknown algorithms and
+  # garbage values match no branch and fail. Portable SHACL-core.
+  sh:or (
+    [ sh:property [
+        sh:path spdx-core:algorithm ; sh:order 1 ;
+        sh:minCount 1 ;
+        sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/other>   # VERIFY-AGAINST-SPEC
+      ] ;
+      sh:property [
+        sh:path spdx-core:comment ; sh:order 2 ;
+        sh:minCount 1 ;
+        sh:hasValue "blake3"                                        # blake3 marker
+      ] ;
+      sh:property [
+        sh:path spdx-core:hashValue ; sh:order 3 ;
+        sh:minCount 1 ;
+        sh:pattern "^[0-9a-f]{64}$"
+      ] ]
+    [ sh:property [
+        sh:path spdx-core:algorithm ; sh:order 1 ;
+        sh:minCount 1 ;
+        sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/sha512>
+      ] ;
+      sh:property [
+        sh:path spdx-core:hashValue ; sh:order 2 ;
+        sh:minCount 1 ;
+        sh:pattern "^[0-9a-f]{128}$"
+      ] ]
+    [ sh:property [
+        sh:path spdx-core:algorithm ; sh:order 1 ;
+        sh:minCount 1 ;
+        sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/sha256>
+      ] ;
+      sh:property [
+        sh:path spdx-core:hashValue ; sh:order 2 ;
+        sh:minCount 1 ;
+        sh:pattern "^[0-9a-f]{64}$"
+      ] ]
+  ) ;
+  sh:message "hash must be blake3 (algorithm other + comment blake3, 64 hex), sha512 (128 hex) or sha256 (64 hex), with a matching lowercase-hex hashValue" .
+
+# --- Cold SUT snapshot: Sbom and prov:Entity, verified by Hash ---
+[] a sh:NodeShape ;
+  sh:name "ColdSutSnapshot" ;
+  sh:targetClass spdx-sw:Sbom ;                                     # VERIFY-AGAINST-SPEC
+  sh:class prov:Entity ;
+  sh:property [
+    sh:path spdx-core:verifiedUsing ;                               # VERIFY-AGAINST-SPEC (Element.verifiedUsing -> IntegrityMethod)
+    sh:order 1 ;
+    sh:minCount 1 ;
+    sh:class spdx-core:Hash
+  ] .
+
+# --- Pre/post immutability: alternateOf pair must carry equal root hash ---
+# sh:equals only accepts a single property IRI, so equality over the
+# verifiedUsing/hashValue path is expressed as an SPARQL constraint.
+[] a sh:NodeShape ;
+  sh:name "PrePostRootHashEquality" ;
+  sh:targetSubjectsOf prov:alternateOf ;
+  sh:property [ sh:path prov:alternateOf ; sh:order 1 ; sh:class prov:Entity ] ;
+  sh:sparql [
+    sh:message "Pre/post snapshots linked by prov:alternateOf must have equal root hash." ;
+    sh:prefixes [ sh:declare
+      [ sh:prefix "prov" ; sh:namespace "http://www.w3.org/ns/prov#"^^xsd:anyURI ] ,
+      [ sh:prefix "core" ; sh:namespace "https://spdx.org/rdf/3.0.1/terms/Core/"^^xsd:anyURI ] ] ;
+    sh:select """
+      SELECT $this ?value WHERE {
+        $this prov:alternateOf ?other .
+        $this core:verifiedUsing ?hh1 .
+        ?hh1 core:algorithm ?a ; core:hashValue ?h1 .
+        OPTIONAL { ?hh1 core:comment ?c1 }
+        ?other core:verifiedUsing ?hh2 .
+        ?hh2 core:algorithm ?a ; core:hashValue ?h2 .
+        OPTIONAL { ?hh2 core:comment ?c2 }
+        FILTER(COALESCE(STR(?c1), "") = COALESCE(STR(?c2), ""))
+        FILTER(?h1 != ?h2)
+        BIND(?h2 AS ?value)
+      }""" ] ;
+  # Companion: an alternateOf pair with no shared (algorithm, marker) hash cannot be compared,
+  # so it is a violation rather than a silent pass.
+  sh:sparql [
+    sh:message "Pre/post snapshots linked by prov:alternateOf must share at least one algorithm hash (same algorithm and blake3 marker)." ;
+    sh:prefixes [ sh:declare
+      [ sh:prefix "prov" ; sh:namespace "http://www.w3.org/ns/prov#"^^xsd:anyURI ] ,
+      [ sh:prefix "core" ; sh:namespace "https://spdx.org/rdf/3.0.1/terms/Core/"^^xsd:anyURI ] ] ;
+    sh:select """
+      SELECT $this ?value WHERE {
+        $this prov:alternateOf ?other .
+        BIND(?other AS ?value)
+        FILTER NOT EXISTS {
+          $this core:verifiedUsing ?hh1 .
+          ?hh1 core:algorithm ?a ; core:hashValue ?h1 .
+          OPTIONAL { ?hh1 core:comment ?c1 }
+          ?other core:verifiedUsing ?hh2 .
+          ?hh2 core:algorithm ?a ; core:hashValue ?h2 .
+          OPTIONAL { ?hh2 core:comment ?c2 }
+          FILTER(COALESCE(STR(?c1), "") = COALESCE(STR(?c2), ""))
+        }
+      }""" ] .
+
+# --- Dependency lock graph ---
+[] a sh:NodeShape ;
+  sh:name "LockedPackage" ;
+  sh:targetClass spdx-sw:Package ;                                  # VERIFY-AGAINST-SPEC
+  sh:property [
+    sh:path spdx-core:externalIdentifier ;                          # VERIFY-AGAINST-SPEC
+    sh:order 1 ;
+    sh:minCount 1 ;
+    sh:class spdx-core:ExternalIdentifier                           # VERIFY-AGAINST-SPEC
+  ] .
+
+[] a sh:NodeShape ;
+  sh:name "DependencyScope" ;
+  sh:targetClass spdx-core:LifecycleScopedRelationship ;            # VERIFY-AGAINST-SPEC
+  sh:property [
+    sh:path spdx-core:scope ;                                       # VERIFY-AGAINST-SPEC
+    sh:order 1 ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:in (
+      <https://spdx.org/rdf/3.0.1/terms/Core/LifecycleScopeType/build>     # VERIFY-AGAINST-SPEC
+      <https://spdx.org/rdf/3.0.1/terms/Core/LifecycleScopeType/test>
+      <https://spdx.org/rdf/3.0.1/terms/Core/LifecycleScopeType/runtime> )
+  ] .
+
+# --- Vulnerability reachability ---
+[] a sh:NodeShape ;
+  sh:name "VexNotAffectedReachability" ;
+  sh:targetClass spdx-sec:VexNotAffectedVulnAssessmentRelationship ; # VERIFY-AGAINST-SPEC
+  sh:property [
+    sh:path spdx-sec:justificationType ;                            # VERIFY-AGAINST-SPEC
+    sh:order 1 ;
+    sh:minCount 1 ;
+    sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Security/VexJustificationType/vulnerableCodeNotInExecutePath>  # VERIFY-AGAINST-SPEC
+  ] .
+
+[] a sh:NodeShape ;
+  sh:name "VexAffectedHasTestScript" ;
+  sh:targetClass spdx-sec:VexAffectedVulnAssessmentRelationship ;    # VERIFY-AGAINST-SPEC
+  sh:property [
+    sh:path spdx-core:to ;                                          # VERIFY-AGAINST-SPEC (Relationship.to)
+    sh:order 1 ;
+    sh:qualifiedValueShape [ sh:class oslc_qm:TestScript ] ;
+    sh:qualifiedMinCount 1
+  ] ;
+  sh:property [
+    sh:path spdx-sec:actionStatement ;                              # VERIFY-AGAINST-SPEC
+    sh:order 2 ;
+    sh:minCount 1
+  ] .
+
+# --- Exemplar instances (one focus node per shape above) ---
+# PLACEHOLDER content-address IRIs, replaced by real BLAKE3 digests at seal time.
+# Hash values are all-zero hex placeholders that satisfy the lowercase-hex patterns.
+
+# Blake3Hash: algorithm other + comment "blake3" + 64 hex.
+<ni:///blake3;PLACEHOLDER-cold-hash-blake3>
+  a spdx-core:Hash ;
+  spdx-core:algorithm <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/other> ;
+  spdx-core:comment "blake3" ;
+  spdx-core:hashValue "0000000000000000000000000000000000000000000000000000000000000000" .
+
+# ColdSutSnapshot (pre) and its post-state alternate; both share the blake3 root hash,
+# so PrePostRootHashEquality (both SPARQL constraints) is satisfied.
+<ni:///blake3;PLACEHOLDER-cold-sbom-pre>
+  a spdx-sw:Sbom, prov:Entity ;
+  spdx-core:verifiedUsing <ni:///blake3;PLACEHOLDER-cold-hash-blake3> .
+
+<ni:///blake3;PLACEHOLDER-cold-sbom-post>
+  a spdx-sw:Sbom, prov:Entity ;
+  prov:alternateOf <ni:///blake3;PLACEHOLDER-cold-sbom-pre> ;
+  spdx-core:verifiedUsing <ni:///blake3;PLACEHOLDER-cold-hash-blake3> .
+
+# LockedPackage
+<ni:///blake3;PLACEHOLDER-cold-package>
+  a spdx-sw:Package ;
+  spdx-core:externalIdentifier <ni:///blake3;PLACEHOLDER-cold-external-identifier> .
+
+<ni:///blake3;PLACEHOLDER-cold-external-identifier>
+  a spdx-core:ExternalIdentifier .
+
+# DependencyScope
+<ni:///blake3;PLACEHOLDER-cold-lifecycle-relationship>
+  a spdx-core:LifecycleScopedRelationship ;
+  spdx-core:scope <https://spdx.org/rdf/3.0.1/terms/Core/LifecycleScopeType/build> .
+
+# VexNotAffectedReachability
+<ni:///blake3;PLACEHOLDER-cold-vex-not-affected>
+  a spdx-sec:VexNotAffectedVulnAssessmentRelationship ;
+  spdx-sec:justificationType <https://spdx.org/rdf/3.0.1/terms/Security/VexJustificationType/vulnerableCodeNotInExecutePath> .
+
+# VexAffectedHasTestScript
+<ni:///blake3;PLACEHOLDER-cold-vex-affected>
+  a spdx-sec:VexAffectedVulnAssessmentRelationship ;
+  spdx-core:to <ni:///blake3;PLACEHOLDER-cold-test-script> ;
+  spdx-sec:actionStatement "Upgrade the affected dependency; the linked test script reproduces the issue." .
+
+<ni:///blake3;PLACEHOLDER-cold-test-script>
+  a oslc_qm:TestScript .

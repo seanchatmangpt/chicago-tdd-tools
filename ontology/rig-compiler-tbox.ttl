@@ -1,0 +1,464 @@
+@prefix prov:       <http://www.w3.org/ns/prov#> .
+@prefix p-plan:     <http://purl.org/net/p-plan#> .
+@prefix spdx-core:  <https://spdx.org/rdf/3.0.1/terms/Core/> .
+@prefix spdx-sw:    <https://spdx.org/rdf/3.0.1/terms/Software/> .
+@prefix spdx-sec:   <https://spdx.org/rdf/3.0.1/terms/Security/> .
+@prefix spdx-build: <https://spdx.org/rdf/3.0.1/terms/Build/> .
+@prefix sosa:       <http://www.w3.org/ns/sosa/> .
+@prefix ssn:        <http://www.w3.org/ns/ssn/> .
+@prefix ssn-system: <http://www.w3.org/ns/ssn/systems/> .
+@prefix qudt:       <http://qudt.org/schema/qudt/> .
+@prefix unit:       <http://qudt.org/vocab/unit/> .
+@prefix qk:         <http://qudt.org/vocab/quantitykind/> .
+@prefix time:       <http://www.w3.org/2006/time#> .
+@prefix sh:         <http://www.w3.org/ns/shacl#> .
+@prefix odrl:       <http://www.w3.org/ns/odrl/2/> .
+@prefix airo:       <https://w3id.org/airo#> .
+@prefix oslc_qm:    <http://open-services.net/ns/qm#> .
+@prefix oslc_rm:    <http://open-services.net/ns/rm#> .
+@prefix earl:       <http://www.w3.org/ns/earl#> .
+@prefix sacm:       <https://www.omg.org/spec/SACM/> .
+@prefix ocel:       <https://ocel-standard.org/ontology/> .
+@prefix dqv:        <http://www.w3.org/ns/dqv#> .
+@prefix cred:       <https://www.w3.org/2018/credentials#> .
+@prefix sec:        <https://w3id.org/security#> .
+@prefix fibo-ctr:   <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/> .
+@prefix fibo-lcap:  <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/> .
+@prefix xsd:        <http://www.w3.org/2001/XMLSchema#> .
+
+# ==============================================================================
+# v26.11.30 Zero-Private-Namespace Normative SHACL TBox
+# All shape URIs use RFC 6920 Named Information content-addressed URIs.
+# ==============================================================================
+
+# 1. Plane 1: Cold SUT SBOM & Pre/Post Immutability Law (N18) + VEX (N17)
+<ni:///blake3;1111111111111111111111111111111111111111111111111111111111111111>
+    a sh:NodeShape ;
+    sh:targetClass spdx-sw:Sbom ;
+    sh:closed false ;
+    sh:property [
+        sh:order 1 ;
+        sh:path spdx-core:verifiedUsing ;
+        sh:class spdx-core:Hash ;
+        sh:minCount 1 ;
+        sh:node [
+            sh:property [
+                sh:path spdx-core:algorithm ;
+                sh:hasValue "blake3" ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path spdx-core:hashValue ;
+                sh:datatype xsd:string ;
+                sh:pattern "^[0-9a-f]{64}$" ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+        ] ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path prov:alternateOf ;
+        sh:class prov:Entity ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path spdx-build:buildType ;
+        sh:datatype xsd:anyURI ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;1717171717171717171717171717171717171717171717171717171717171717>
+    a sh:NodeShape ;
+    sh:targetClass spdx-sec:VexAffectedVulnAssessmentRelationship ;
+    sh:property [
+        sh:order 1 ;
+        sh:path spdx-core:from ;
+        sh:class spdx-sec:Vulnerability ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path spdx-core:to ;
+        sh:class spdx-sw:Package ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path prov:wasDerivedFrom ;
+        sh:class oslc_qm:TestExecutionRecord ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;1818181818181818181818181818181818181818181818181818181818181818>
+    a sh:NodeShape ;
+    sh:targetClass spdx-sec:VexNotAffectedVulnAssessmentRelationship ;
+    sh:property [
+        sh:order 1 ;
+        sh:path spdx-sec:justificationType ;
+        sh:hasValue "vulnerableCodeNotInExecutePath" ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path spdx-core:verifiedUsing ;
+        sh:class spdx-core:Hash ;
+        sh:minCount 1 ;
+    ] .
+
+# 2. Plane 2: Typestate Manifest Admission (SHACL + P-PLAN + OSLC QM/RM)
+<ni:///blake3;2222222222222222222222222222222222222222222222222222222222222222>
+    a sh:NodeShape ;
+    sh:targetClass oslc_qm:TestPlan ;
+    sh:property [
+        sh:order 1 ;
+        sh:path oslc_qm:validatesRequirementCollection ;
+        sh:class oslc_rm:RequirementCollection ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path sh:conforms ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path p-plan:isSubPlanOfPlan ;
+        sh:class p-plan:Plan ;
+        sh:minCount 0 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path prov:wasGeneratedBy ;
+        sh:class p-plan:Step ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;2323232323232323232323232323232323232323232323232323232323232323>
+    a sh:NodeShape ;
+    sh:targetClass p-plan:Step ;
+    sh:property [
+        sh:order 1 ;
+        sh:path p-plan:isStepOfPlan ;
+        sh:class p-plan:Plan ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path p-plan:hasInputVar ;
+        sh:class p-plan:Variable ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path p-plan:hasOutputVar ;
+        sh:class p-plan:Variable ;
+        sh:minCount 1 ;
+    ] .
+
+# 3. Plane 3 & 4: Virtual Multi-Bird SOSA/SSN + QUDT + ODRL + AIRO Envelope Shape
+<ni:///blake3;9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08>
+    a sh:NodeShape ;
+    sh:targetClass sosa:Actuation ;
+    sh:property [
+        sh:order 1 ;
+        sh:path sosa:madeByActuator ;
+        sh:class sosa:Actuator ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path sosa:hasResult ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class qudt:QuantityValue ;
+        sh:node [
+            sh:property [
+                sh:path qudt:unit ;
+                sh:in ( unit:DEG unit:G unit:BAR unit:DEG_C unit:PERCENT unit:MicroSEC unit:BYTE ) ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path qudt:hasQuantityKind ;
+                sh:in ( qk:Angle qk:LinearAcceleration qk:Pressure qk:ThermodynamicTemperature qk:DimensionlessRatio qk:Time qk:InformationEntropy ) ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path qudt:numericValue ;
+                sh:datatype xsd:double ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+        ] ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path sosa:phenomenonTime ;
+        sh:class time:Instant ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path odrl:obligation ;
+        sh:class airo:RiskControl ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;3434343434343434343434343434343434343434343434343434343434343434>
+    a sh:NodeShape ;
+    sh:targetClass ssn:System ;
+    sh:property [
+        sh:order 1 ;
+        sh:path sosa:hosts ;
+        sh:class sosa:Platform ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path ssn-system:hasOperatingRange ;
+        sh:class ssn-system:OperatingRange ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path ssn-system:hasSurvivalRange ;
+        sh:class ssn-system:SurvivalRange ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path odrl:prohibition ;
+        sh:class odrl:Prohibition ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;3535353535353535353535353535353535353535353535353535353535353535>
+    a sh:NodeShape ;
+    sh:targetClass airo:RiskControl ;
+    sh:property [
+        sh:order 1 ;
+        sh:path airo:eliminatesRiskConcept ;
+        sh:class airo:Hazard ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path airo:hasConsequence ;
+        sh:class airo:Consequence ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path odrl:action ;
+        sh:datatype xsd:string ;
+        sh:minCount 1 ;
+    ] .
+
+# 4. Plane 5, 6, 7 & 8: EARL 1.0, SACM 2.3, DQV & IEEE 2847 OCEL 2.0
+<ni:///blake3;4545454545454545454545454545454545454545454545454545454545454545>
+    a sh:NodeShape ;
+    sh:targetClass earl:Assertion ;
+    sh:property [
+        sh:order 1 ;
+        sh:path earl:assertedBy ;
+        sh:class earl:Software ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path earl:subject ;
+        sh:class earl:TestSubject ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path earl:test ;
+        sh:class earl:TestCriterion ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path earl:mode ;
+        sh:hasValue earl:automatic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 5 ;
+        sh:path earl:result ;
+        sh:class earl:TestResult ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:node [
+            sh:property [
+                sh:path earl:outcome ;
+                sh:in ( earl:passed earl:failed earl:cantTell ) ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+        ] ;
+    ] .
+
+<ni:///blake3;5656565656565656565656565656565656565656565656565656565656565656>
+    a sh:NodeShape ;
+    sh:targetClass sacm:AssuranceCasePackage ;
+    sh:property [
+        sh:order 1 ;
+        sh:path sacm:AssertedInference ;
+        sh:class sacm:Claim ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path sacm:AssertedEvidence ;
+        sh:class earl:Assertion ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path sacm:AssertedContext ;
+        sh:class dqv:QualityMeasurement ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path sacm:AssertedCounterEvidence ;
+        sh:class earl:Assertion ;
+        sh:minCount 0 ;
+    ] .
+
+<ni:///blake3;6767676767676767676767676767676767676767676767676767676767676767>
+    a sh:NodeShape ;
+    sh:targetClass dqv:QualityMeasurement ;
+    sh:property [
+        sh:order 1 ;
+        sh:path dqv:isMeasurementOf ;
+        sh:class time:ProperInterval ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path dqv:value ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path ocel:eventTime ;
+        sh:class time:Instant ;
+        sh:minCount 1 ;
+    ] .
+
+<ni:///blake3;6868686868686868686868686868686868686868686868686868686868686868>
+    a sh:NodeShape ;
+    sh:targetClass ocel:Event ;
+    sh:property [
+        sh:order 1 ;
+        sh:path ocel:eventType ;
+        sh:datatype xsd:string ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path ocel:eventObjects ;
+        sh:class ocel:Object ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path ocel:eventTime ;
+        sh:datatype xsd:dateTimeStamp ;
+        sh:minCount 1 ;
+    ] .
+
+# 5. Post-Quantum Verifiable Presentation & EDM Council FIBO Liability Shape
+<ni:///blake3;7878787878787878787878787878787878787878787878787878787878787878>
+    a sh:NodeShape ;
+    sh:targetClass cred:VerifiablePresentation ;
+    sh:property [
+        sh:order 1 ;
+        sh:path cred:verifiableCredential ;
+        sh:class sacm:AssuranceCasePackage ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 2 ;
+        sh:path sec:proof ;
+        sh:class sec:DataIntegrityProof ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:node [
+            sh:property [
+                sh:path sec:cryptosuite ;
+                sh:in ( "ML-DSA-87" "ML-DSA-65" ) ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path sec:verificationMethod ;
+                sh:datatype xsd:anyURI ;
+                sh:pattern "^did:key:z[1-9A-HJ-NP-Za-km-z]+$" ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+        ] ;
+    ] ;
+    sh:property [
+        sh:order 3 ;
+        sh:path fibo-ctr:hasContractParty ;
+        sh:class fibo-ctr:Contract ;
+        sh:minCount 1 ;
+    ] ;
+    sh:property [
+        sh:order 4 ;
+        sh:path fibo-lcap:hasLiability ;
+        sh:class fibo-lcap:ContingentLiability ;
+        sh:minCount 0 ;
+    ] .
+
+# 6. sh:order-Indexed 352-Byte CTRT Binary Wire Shape & 64-Bit OCEL64 Shape
+<ni:///blake3;3520352035203520352035203520352035203520352035203520352035203520>
+    a sh:NodeShape ;
+    sh:targetClass earl:TestResult ;
+    sh:property [ sh:order 1 ;  sh:path spdx-core:standardName ;       sh:minLength 4 ;  sh:maxLength 4 ] ;   # magic "CTRT" (4B)
+    sh:property [ sh:order 2 ;  sh:path spdx-core:specVersion ;        sh:minLength 2 ;  sh:maxLength 2 ] ;   # version u16 (2B)
+    sh:property [ sh:order 3 ;  sh:path earl:mode ;                    sh:minLength 10 ; sh:maxLength 10 ] ;  # header flags/meta (10B)
+    sh:property [ sh:order 4 ;  sh:path p-plan:Variable ;              sh:minLength 8 ;  sh:maxLength 8 ] ;   # body prefix (8B)
+    sh:property [ sh:order 5 ;  sh:path spdx-core:verifiedUsing ;      sh:minLength 32 ; sh:maxLength 32 ] ;  # subject_hash (32B)
+    sh:property [ sh:order 6 ;  sh:path prov:wasDerivedFrom ;          sh:minLength 32 ; sh:maxLength 32 ] ;  # parent_receipt_hash (32B)
+    sh:property [ sh:order 7 ;  sh:path time:inXSDDateTimeStamp ;      sh:minLength 8 ;  sh:maxLength 8 ] ;   # timestamp_ms (8B)
+    sh:property [ sh:order 8 ;  sh:path prov:wasGeneratedBy ;          sh:minLength 8 ;  sh:maxLength 8 ] ;   # run_id (8B)
+    sh:property [ sh:order 9 ;  sh:path dqv:value ;                    sh:minLength 8 ;  sh:maxLength 8 ] ;   # total_ticks (8B)
+    sh:property [ sh:order 10 ; sh:path ssn-system:Latency ;           sh:minLength 8 ;  sh:maxLength 8 ] ;   # wall_ms (8B)
+    sh:property [ sh:order 11 ; sh:path ssn-system:Condition ;         sh:minLength 1 ;  sh:maxLength 1 ] ;   # thermal (1B)
+    sh:property [ sh:order 12 ; sh:path earl:outcome ;                 sh:minLength 1 ;  sh:maxLength 1 ] ;   # outcome (1B)
+    sh:property [ sh:order 13 ; sh:path ssn-system:SurvivalRange ;     sh:minLength 1 ;  sh:maxLength 1 ] ;   # budget (1B)
+    sh:property [ sh:order 14 ; sh:path sh:order ;                     sh:minLength 1 ;  sh:maxLength 1 ] ;   # pad (1B)
+    sh:property [ sh:order 15 ; sh:path spdx-sec:VexAssessmentRelationship ; sh:minLength 32 ; sh:maxLength 32 ] ; # control_digest (32B)
+    sh:property [ sh:order 16 ; sh:path spdx-core:creationInfo ;       sh:minLength 32 ; sh:maxLength 32 ] ;  # metadata_digest (32B)
+    sh:property [ sh:order 17 ; sh:path prov:wasRevisionOf ;           sh:minLength 32 ; sh:maxLength 32 ] ;  # prev_self_hash (32B)
+    sh:property [ sh:order 18 ; sh:path oslc_qm:title ;                sh:minLength 84 ; sh:maxLength 84 ] ;  # court_name (84B)
+    sh:property [ sh:order 19 ; sh:path sh:closed ;                    sh:minLength 16 ; sh:maxLength 16 ] ;  # zero trailer (16B)
+    sh:property [ sh:order 20 ; sh:path sec:proofValue ;               sh:minLength 32 ; sh:maxLength 32 ] .  # chain_hash (32B) -> 352B total
+
+<ni:///blake3;6400640064006400640064006400640064006400640064006400640064006400>
+    a sh:NodeShape ;
+    sh:targetClass ocel:Event ;
+    sh:property [ sh:order 1 ; sh:path ocel:eventType ;     sh:datatype xsd:unsignedByte ] ; # 8 bits
+    sh:property [ sh:order 2 ; sh:path earl:outcome ;       sh:datatype xsd:unsignedByte ] ; # 8 bits
+    sh:property [ sh:order 3 ; sh:path ocel:eventObjects ;  sh:datatype xsd:unsignedShort ] ; # 16 bits
+    sh:property [ sh:order 4 ; sh:path time:numericPosition ; sh:datatype xsd:unsignedInt ] . # 32 bits -> 64 bits total

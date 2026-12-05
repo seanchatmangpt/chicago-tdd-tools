@@ -1,0 +1,410 @@
+# 30-graphlaw.ttl -- GraphLaw fail-closed envelopes, public vocabularies only.
+# Mirrors src/rig_compiler/graphlaw.rs (GraphLawMonitor::evaluate_core):
+#   precedence 1 zero_rss_drift (Drift = 0 BYTE) > 2 wcet_budget (Latency <= W_max us)
+#   > 3 NonFiniteSignal > 4 MissingChannel > 5 SafetyEnvelopeBreach (bounds inclusive,
+#   breach legal ONLY when frame.active_action == envelope.fail_closed_action).
+# FailClosedAction variants: Scram, RevertToAlternateLaw, HaltActuator.
+#
+# IRI policy: every individual is an ni: (RFC 6920) IRI under ni:///blake3;PLACEHOLDER-graphlaw-<slug>
+# (same convention as the other ontology/public files). The digests below are
+# SYNTHETIC PLACEHOLDERS (readable tokens, not real digests); the generator rewrites them
+# from canonical content. Do not treat them as content addresses.
+# No did:key: IRIs are minted in this file; did:key is reserved for agent/authority identity.
+
+@prefix rdf:        <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:       <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:        <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:        <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:         <http://www.w3.org/ns/shacl#> .
+@prefix sosa:       <http://www.w3.org/ns/sosa/> .
+@prefix ssn:        <http://www.w3.org/ns/ssn/> .
+@prefix ssn-system: <http://www.w3.org/ns/ssn/systems/> .
+@prefix time:       <http://www.w3.org/2006/time#> .
+@prefix prov:       <http://www.w3.org/ns/prov#> .
+@prefix qudt:       <http://qudt.org/schema/qudt/> .
+@prefix unit:       <http://qudt.org/vocab/unit/> .
+@prefix odrl:       <http://www.w3.org/ns/odrl/2/> .
+@prefix airo:       <https://w3id.org/airo#> .
+@prefix ni:         <ni:///blake3;PLACEHOLDER-graphlaw-> .
+
+<ni:///blake3;PLACEHOLDER-graphlaw-ontology> a owl:Ontology ;
+    rdfs:label "GraphLaw fail-closed envelopes" ;
+    rdfs:comment "Operating/survival ranges, channel presence, mandatory-action policy." ;
+    sh:declare [ sh:prefix "qudt" ; sh:namespace "http://qudt.org/schema/qudt/"^^xsd:anyURI ] .
+
+# ---------------------------------------------------------------------------
+# (1) OperatingRange per sosa:ActuatableProperty -- worked examples
+# ---------------------------------------------------------------------------
+
+ni:AoaProperty a sosa:ActuatableProperty ;
+    rdfs:label "angle-of-attack" ;
+    qudt:unit unit:DEG .
+
+ni:NeutronFluxProperty a sosa:ActuatableProperty ;
+    rdfs:label "neutron flux" ;
+    qudt:unit unit:PERCENT .
+
+# At least one actuation channel per actuatable property (ActuatableChannelPresenceShape).
+# Result values are PLACEHOLDERS, VERIFY-AGAINST-SPEC.
+ni:AoaActuation a sosa:Actuation ;
+    rdfs:label "AoA actuation channel" ;
+    sosa:actsOnProperty ni:AoaProperty ;
+    sosa:hasSimpleResult "0.0"^^xsd:double ;
+    sosa:phenomenonTime ni:AoaActuationInstant ;
+    time:hasTime ni:AoaActuationInstant .
+ni:AoaActuationInstant a time:Instant ;
+    time:inTimePosition [ a time:TimePosition ; time:numericPosition 0.0 ] .
+
+ni:NeutronFluxActuation a sosa:Actuation ;
+    rdfs:label "neutron flux actuation channel" ;
+    sosa:actsOnProperty ni:NeutronFluxProperty ;
+    sosa:hasSimpleResult "0.0"^^xsd:double ;
+    sosa:phenomenonTime ni:NeutronFluxActuationInstant ;
+    time:hasTime ni:NeutronFluxActuationInstant .
+ni:NeutronFluxActuationInstant a time:Instant ;
+    time:inTimePosition [ a time:TimePosition ; time:numericPosition 0.0 ] .
+
+ni:FlightControlSystem a ssn:System ;
+    rdfs:label "aerospace flight control rig" ;
+    ssn-system:hasSystemCapability ni:AoaCapability .
+
+ni:ReactorTripSystem a ssn:System ;
+    rdfs:label "naval reactor trip rig" ;
+    ssn-system:hasSystemCapability ni:NeutronFluxCapability .
+
+ni:AoaCapability a ssn-system:SystemCapability ;
+    ssn-system:hasSystemProperty ni:AoaProperty ;
+    ssn:forProperty ni:AoaProperty ;
+    ssn-system:hasOperatingRange ni:AoaOperatingRange ;
+    ssn-system:hasSurvivalRange ni:AoaSurvivalRange .
+
+ni:NeutronFluxCapability a ssn-system:SystemCapability ;
+    ssn-system:hasSystemProperty ni:NeutronFluxProperty ;
+    ssn:forProperty ni:NeutronFluxProperty ;
+    ssn-system:hasOperatingRange ni:NeutronFluxOperatingRange ;
+    ssn-system:hasSurvivalRange ni:NeutronFluxSurvivalRange .
+
+# Bounds are inclusive (graphlaw.rs: breach iff val < min_bound || val > max_bound).
+# qudt:lowerBound/qudt:upperBound carry the numeric bounds; no new predicates minted.
+# VERIFY-AGAINST-SPEC: qudt:lowerBound / qudt:upperBound names in the QUDT schema.
+ni:AoaOperatingRange a ssn-system:OperatingRange ;
+    rdfs:label "AoA operating range [-5.0, +15.0] deg" ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "-5.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "15.0"^^xsd:double ] .
+
+ni:NeutronFluxOperatingRange a ssn-system:OperatingRange ;
+    rdfs:label "neutron flux operating range [0.0, 105.0] percent" ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "105.0"^^xsd:double ] .
+
+# ---------------------------------------------------------------------------
+# (2) SurvivalRange hard ceilings (no actuation-compensated escape)
+# ---------------------------------------------------------------------------
+
+# Survival ranges here bound the monitored resource properties; the per-actuatable
+# survival ranges reuse the operating bounds as the ceiling that Scram must precede.
+ni:AoaSurvivalRange a ssn-system:SurvivalRange ;
+    rdfs:label "AoA survival ceiling" ;
+    ssn:forProperty ni:AoaProperty ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "-5.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "15.0"^^xsd:double ] .
+
+ni:NeutronFluxSurvivalRange a ssn-system:SurvivalRange ;
+    rdfs:label "neutron flux survival ceiling" ;
+    ssn:forProperty ni:NeutronFluxProperty ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "105.0"^^xsd:double ] .
+
+ni:GraphLawResourceCapability a ssn-system:SystemCapability ;
+    rdfs:label "GraphLaw resource ceilings" ;
+    ssn-system:hasSystemProperty ni:WcetLatency ;
+    ssn-system:hasSurvivalRange ni:WcetSurvivalRange , ni:StackWatermarkSurvivalRange ,
+                                ni:ResidentGrowthSurvivalRange .
+
+ni:WcetSurvivalRange a ssn-system:SurvivalRange ;
+    rdfs:label "WCET <= W_max (contracts.wcet_budget_us); precedence 2" ;
+    # PLACEHOLDER numbers, VERIFY-AGAINST-SPEC
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ; qudt:numericValue "4500.0"^^xsd:double ] ;
+    ssn:forProperty ni:WcetLatency ;
+    ssn-system:hasSurvivalProperty ni:WcetLatency .
+
+ni:WcetLatency a ssn-system:Latency ;
+    rdfs:label "per-tick execution latency" ;
+    # Bounds live on ni:WcetSurvivalRange (QuantityValue, [0, 4500] us); no bare literal bounds here.
+    # W_max is supplied by the admitted manifest (wcet_budget_us).
+    qudt:unit unit:MicroSEC .
+
+ni:StackWatermarkSurvivalRange a ssn-system:SurvivalRange ;
+    rdfs:label "stack high-water mark ceiling" ;
+    # PLACEHOLDER numbers, VERIFY-AGAINST-SPEC
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "65536.0"^^xsd:double ] ;
+    ssn:forProperty ni:StackWatermark ;
+    ssn-system:hasSurvivalProperty ni:StackWatermark .
+
+ni:StackWatermark a ssn-system:SystemProperty ;     # VERIFY-AGAINST-SPEC: no stack-specific class in ssn-system
+    rdfs:label "stack watermark" ;
+    # Bounds live on ni:StackWatermarkSurvivalRange (QuantityValue, [0, 65536] B).
+    qudt:unit unit:BYTE .
+
+ni:ResidentGrowthSurvivalRange a ssn-system:SurvivalRange ;
+    rdfs:label "zero resident-set drift; precedence 1 (WeaklinkMemoryIntegrity)" ;
+    # PLACEHOLDER numbers, VERIFY-AGAINST-SPEC
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] ;
+    ssn:forProperty ni:ResidentGrowthDrift ;
+    ssn-system:hasSurvivalProperty ni:ResidentGrowthDrift .
+
+ni:ResidentGrowthDrift a ssn-system:Drift ;
+    rdfs:label "rss_bytes growth over baseline" ;
+    # Drift = 0 (frame.rss_bytes > baseline refuses); bounds [0, 0] B live on
+    # ni:ResidentGrowthSurvivalRange (QuantityValue).
+    qudt:unit unit:BYTE .
+
+# ---------------------------------------------------------------------------
+# (3) Fail-closed channel presence + finite bounds
+# ---------------------------------------------------------------------------
+
+# Every sosa:Actuation: exactly one actuated property, exactly one finite xsd:double result,
+# exactly one phenomenon instant. Missing result => sh:MinCountConstraintComponent.
+ni:ActuationChannelShape a sh:NodeShape ;
+    rdfs:label "Actuation channel (finite double, exactly once)" ;
+    sh:targetClass sosa:Actuation ;
+    sh:property [
+        sh:path sosa:actsOnProperty ;
+        sh:order 1 ;
+        sh:class sosa:ActuatableProperty ;
+        sh:nodeKind sh:IRI ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+    ] , [
+        sh:path sosa:hasSimpleResult ;       # VERIFY-AGAINST-SPEC: literal result; alt sosa:hasResult node
+        sh:order 2 ;
+        sh:datatype xsd:double ;
+        # Finite-only: +/-INF exceed these inclusive bounds, NaN fails every comparison.
+        sh:minInclusive "-1.7976931348623157E308"^^xsd:double ;
+        sh:maxInclusive "1.7976931348623157E308"^^xsd:double ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+    ] , [
+        sh:path sosa:phenomenonTime ;
+        sh:order 3 ;
+        sh:class time:Instant ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+    ] .
+
+# Every declared actuatable property has exactly one actuation channel (inverse path):
+# a declared property with no actuation fails MinCountConstraintComponent (fail closed).
+ni:ActuatableChannelPresenceShape a sh:NodeShape ;
+    rdfs:label "Declared actuatable property must have at least one channel" ;
+    sh:targetClass sosa:ActuatableProperty ;
+    sh:property [
+        sh:path [ sh:inversePath sosa:actsOnProperty ] ;
+        sh:order 1 ;
+        sh:minCount 1 ;
+    ] .
+
+# Each operating/survival range must carry finite xsd:double bounds, min <= max.
+ni:RangeBoundsShape a sh:NodeShape ;
+    rdfs:label "Range bounds finite xsd:double (qudt:QuantityValue form)" ;
+    sh:targetClass ssn-system:OperatingRange , ssn-system:SurvivalRange ;
+    sh:property [
+        sh:path ( qudt:lowerBound qudt:numericValue ) ; sh:order 1 ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:minInclusive "-1.7976931348623157E308"^^xsd:double ;
+        sh:maxInclusive "1.7976931348623157E308"^^xsd:double ;
+    ] , [
+        sh:path ( qudt:upperBound qudt:numericValue ) ; sh:order 2 ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:minInclusive "-1.7976931348623157E308"^^xsd:double ;
+        sh:maxInclusive "1.7976931348623157E308"^^xsd:double ;
+    ] , [
+        sh:path ( qudt:lowerBound qudt:unit ) ; sh:order 3 ;
+        sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+    ] , [
+        sh:path ( qudt:upperBound qudt:unit ) ; sh:order 4 ;
+        sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "Range lower bound value must be <= upper bound value" ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-graphlaw-ontology> ;
+        sh:select """
+            SELECT $this ?lo ?hi
+            WHERE {
+                $this qudt:lowerBound/qudt:numericValue ?lo .
+                $this qudt:upperBound/qudt:numericValue ?hi .
+                FILTER (?lo > ?hi)
+            }
+        """ ;
+    ] .
+
+# Every capability for an actuatable property declares exactly one operating range.
+ni:CapabilityRangeShape a sh:NodeShape ;
+    sh:targetClass ssn-system:SystemCapability ;
+    sh:property [
+        sh:path ssn-system:hasOperatingRange ; sh:order 1 ;
+        sh:maxCount 1 ;
+    ] , [
+        sh:path ssn-system:hasSurvivalRange ; sh:order 2 ;
+        sh:minCount 1 ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# (4) Mandatory action: Prohibition coupled to Duty that is also an airo:RiskControl
+# ---------------------------------------------------------------------------
+
+# Action taxonomy: odrl:Action subclasses, individuals typed by them (no new predicates).
+ni:ScramActionClass a owl:Class ;
+    rdfs:subClassOf odrl:Action ; rdfs:label "Scram action class" .
+ni:RevertToAlternateLawActionClass a owl:Class ;
+    rdfs:subClassOf odrl:Action ; rdfs:label "RevertToAlternateLaw action class" .
+ni:HaltActuatorActionClass a owl:Class ;
+    rdfs:subClassOf odrl:Action ; rdfs:label "HaltActuator action class" .
+
+ni:Scram a ni:ScramActionClass , odrl:Action ;
+    rdfs:label "Scram" .
+ni:RevertToAlternateLaw a ni:RevertToAlternateLawActionClass , odrl:Action ;
+    rdfs:label "RevertToAlternateLaw" .
+ni:HaltActuator a ni:HaltActuatorActionClass , odrl:Action ;
+    rdfs:label "HaltActuator" .
+
+# Hazards: consequence + severity (AIRO).  # VERIFY-AGAINST-SPEC: airo:Hazard, hasConsequence, hasSeverity
+ni:AoaExceedanceHazard a airo:Hazard ;
+    rdfs:label "angle-of-attack exceedance (stall)" ;
+    airo:hasConsequence ni:LossOfControlConsequence ;
+    airo:hasSeverity ni:SeverityCatastrophic .
+
+ni:LossOfControlConsequence a airo:Consequence ;     # VERIFY-AGAINST-SPEC
+    rdfs:label "loss of aircraft control" .
+ni:SeverityCatastrophic a airo:Severity ;            # VERIFY-AGAINST-SPEC
+    rdfs:label "catastrophic" .
+
+ni:NeutronFluxHazard a airo:Hazard ;
+    rdfs:label "neutron flux above 105 percent" ;
+    airo:hasConsequence ni:CoreDamageConsequence ;
+    airo:hasSeverity ni:SeverityCatastrophic .
+
+ni:CoreDamageConsequence a airo:Consequence ;        # VERIFY-AGAINST-SPEC
+    rdfs:label "reactor core damage" .
+
+# Duties: odrl:Duty AND airo:RiskControl.
+ni:AoaRevertDuty a odrl:Duty , airo:RiskControl ;     # VERIFY-AGAINST-SPEC: airo:RiskControl
+    rdfs:label "revert to alternate law on AoA breach" ;
+    odrl:action ni:RevertToAlternateLaw ;
+    airo:modifiesRiskConcept ni:AoaExceedanceHazard ;  # VERIFY-AGAINST-SPEC
+    ssn:forProperty ni:AoaProperty .
+
+ni:NeutronFluxScramDuty a odrl:Duty , airo:RiskControl ;
+    rdfs:label "scram on neutron flux breach" ;
+    odrl:action ni:Scram ;
+    airo:eliminatesRiskConcept ni:NeutronFluxHazard ;  # VERIFY-AGAINST-SPEC
+    ssn:forProperty ni:NeutronFluxProperty .
+
+ni:ActuatorHaltDuty a odrl:Duty , airo:RiskControl ;
+    rdfs:label "halt actuator on non-finite signal / missing channel / WCET / drift" ;
+    odrl:action ni:HaltActuator ;
+    airo:modifiesRiskConcept ni:AoaExceedanceHazard , ni:NeutronFluxHazard .
+
+# Policy: prohibit operating outside the range; remedy = coupled Duty (ODRL remedy).
+ni:GraphLawPolicy a odrl:Policy , odrl:Set ;
+    rdfs:label "GraphLaw mandatory fail-closed action" ;
+    odrl:profile <ni:///blake3;PLACEHOLDER-graphlaw-ontology> ;
+    odrl:prohibition ni:AoaOutOfRangeProhibition , ni:NeutronFluxOutOfRangeProhibition ,
+                     ni:ResourceBreachProhibition .
+
+ni:AoaOutOfRangeProhibition a odrl:Prohibition ;
+    odrl:target ni:AoaProperty ;
+    odrl:action odrl:use ;
+    odrl:constraint [ a odrl:Constraint ;
+        odrl:leftOperand odrl:spatial ;               # VERIFY-AGAINST-SPEC: leftOperand for signal value (no better registered operand)
+        odrl:operator odrl:gt ;
+        odrl:rightValue "15.0"^^xsd:double ] ;
+    odrl:remedy ni:AoaRevertDuty .
+
+ni:NeutronFluxOutOfRangeProhibition a odrl:Prohibition ;
+    odrl:target ni:NeutronFluxProperty ;
+    odrl:action odrl:use ;
+    odrl:constraint [ a odrl:Constraint ;
+        odrl:leftOperand odrl:spatial ;               # VERIFY-AGAINST-SPEC
+        odrl:operator odrl:gt ;
+        odrl:rightValue "105.0"^^xsd:double ] ;
+    odrl:remedy ni:NeutronFluxScramDuty .
+
+ni:ResourceBreachProhibition a odrl:Prohibition ;
+    odrl:target ni:GraphLawResourceCapability ;
+    odrl:action odrl:use ;
+    odrl:remedy ni:ActuatorHaltDuty .
+
+# Coupling shapes ------------------------------------------------------------
+
+# Every Prohibition has at least one remedy Duty; each remedy is an airo:RiskControl with an
+# action drawn from the three admitted odrl:Action subclasses.
+ni:ProhibitionRemedyShape a sh:NodeShape ;
+    sh:targetClass odrl:Prohibition ;
+    sh:property [
+        sh:path odrl:remedy ; sh:order 1 ;
+        sh:minCount 1 ; sh:class odrl:Duty ;
+        sh:node ni:DutyRiskControlShape ;
+    ] , [
+        sh:path odrl:target ; sh:order 2 ; sh:minCount 1 ;
+    ] .
+
+ni:DutyRiskControlShape a sh:NodeShape ;
+    # Exemplar focus nodes: every airo:RiskControl individual (ni:AoaRevertDuty,
+    # ni:NeutronFluxScramDuty, ni:ActuatorHaltDuty above) is validated directly, so this shape
+    # is no longer reachable only through sh:node.
+    sh:targetClass airo:RiskControl ;
+    sh:property [
+        sh:path rdf:type ; sh:order 1 ;
+        sh:hasValue airo:RiskControl ;               # VERIFY-AGAINST-SPEC
+    ] , [
+        sh:path odrl:action ; sh:order 2 ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:or ( [ sh:class ni:ScramActionClass ]
+                [ sh:class ni:RevertToAlternateLawActionClass ]
+                [ sh:class ni:HaltActuatorActionClass ] ) ;
+    ] , [
+        sh:path [ sh:alternativePath ( airo:modifiesRiskConcept airo:eliminatesRiskConcept ) ] ;
+        sh:order 3 ; sh:minCount 1 ; sh:class airo:Hazard ;
+    ] .
+
+ni:HazardShape a sh:NodeShape ;
+    sh:targetClass airo:Hazard ;
+    sh:property [
+        sh:path airo:hasConsequence ; sh:order 1 ; sh:minCount 1 ;
+    ] , [
+        sh:path airo:hasSeverity ; sh:order 2 ; sh:minCount 1 ; sh:maxCount 1 ;
+    ] .
+
+# Same-instant coincidence. The duty-performing sosa:Actuation names its own instant
+# (sosa:phenomenonTime) and the breach-detection instant (time:hasTime); sh:equals demands
+# the SAME time:Instant node. Direct predicates only (sh:equals takes a predicate IRI).
+ni:DutyCoincidenceShape a sh:NodeShape ;
+    rdfs:label "Duty actuation coincides with breach instant" ;
+    sh:targetClass sosa:Actuation ;
+    sh:property [
+        sh:path sosa:phenomenonTime ; sh:order 1 ;
+        sh:equals time:hasTime ;                     # VERIFY-AGAINST-SPEC: time:hasTime as breach instant carrier
+        sh:minCount 1 ; sh:maxCount 1 ;
+    ] .
+
+# UNSUPPORTED (data model): requiring a scram/brownout Actuation's result to lie outside the
+# OperatingRange of its property's capability cannot be stated truthfully here. An Actuation
+# carries no link to an odrl:Action (Scram/RevertToAlternateLaw/HaltActuator are tied only to
+# Duties, not to sosa:Actuation individuals), so no SPARQL constraint can select "scram"
+# actuations. Left undone until an actuation-to-action predicate exists in the registry.
+
+# Instants carry a wall-clock stamp and/or a tick index (TRS numeric position).
+ni:InstantTickShape a sh:NodeShape ;
+    sh:targetClass time:Instant ;
+    sh:property [
+        sh:path time:inXSDDateTimeStamp ; sh:order 1 ;
+        sh:datatype xsd:dateTimeStamp ; sh:maxCount 1 ;
+    ] , [
+        sh:path ( time:inTimePosition time:numericPosition ) ; sh:order 2 ;
+        sh:datatype xsd:decimal ; sh:maxCount 1 ;  # tick index (TelemetryFrame.tick, u64)
+    ] , [
+        sh:path time:inTimePosition ; sh:order 3 ; sh:maxCount 1 ;
+    ] .

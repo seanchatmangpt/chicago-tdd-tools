@@ -1,0 +1,632 @@
+# NATO court matrix N01..N20 modelled with public vocabularies only.
+# Source of court list: src/nato/registry.rs (COURT_REGISTRY, COURT_NAMES), src/nato/mod.rs.
+# Verdict map: Verdict::Pass -> earl:passed, Fail -> earl:failed, Refused -> earl:cantTell.
+# ScopingRecord{spec_mandate, delivered_evidence, is_full_spec_scale, bound} -> sacm:AssertedContext.
+# Instance state: UNVERIFIED. Genuine-SUT outcomes stay earl:cantTell (typed
+# sacm:AssertedCounterEvidence). Each mutant assertion records earl:failed (saboteur positive control)
+# with a PLACEHOLDER oslc_qm:TestExecutionRecord cassette pointer; cassettes are minted at run time.
+# IRI scheme (ONE node per court; 25-manifest-admission.ttl owns the criterion identity):
+#   ni:///blake3;PLACEHOLDER-Nxx            earl:TestCriterion (typed + dcterms:identifier in 25);
+#                                           this file adds oslc_qm:TestCase, label, comment to the
+#                                           same IRI and every earl:test points at it
+#   ni:///blake3;PLACEHOLDER-Nxx-assertion  genuine-SUT earl:Assertion (N01..N19)
+#   ni:///blake3;PLACEHOLDER-N20-package    sacm:AssuranceCasePackage
+# Court IRIs are placeholders until digests are minted.
+
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix sh:      <http://www.w3.org/ns/shacl#> .
+@prefix earl:    <http://www.w3.org/ns/earl#> .
+@prefix prov:    <http://www.w3.org/ns/prov#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix dqv:     <http://www.w3.org/ns/dqv#> .
+@prefix qudt:    <http://qudt.org/schema/qudt/> .
+@prefix unit:    <http://qudt.org/vocab/unit/> .
+@prefix spdx-core: <https://spdx.org/rdf/3.0.1/terms/Core/> .
+@prefix spdx-sw:   <https://spdx.org/rdf/3.0.1/terms/Software/> .
+@prefix oslc_qm: <http://open-services.net/ns/qm#> .
+@prefix sacm:    <https://www.omg.org/spec/SACM/> .  # IRI per 00-registry.ttl
+
+<ni:///blake3;PLACEHOLDER-ontology> a owl:Ontology ;
+    rdfs:label "chicago-tdd-tools NATO courts N01-N20 (EARL/SACM/DQV)" ;
+    owl:imports <http://www.w3.org/ns/earl#>, <http://www.w3.org/ns/shacl#>,
+        <http://www.w3.org/ns/prov#>, <http://www.w3.org/ns/dqv#> .
+
+# ---------------------------------------------------------------------------
+# Shared actors
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-tool> a earl:Software, spdx-core:Tool ;
+    rdfs:label "chicago-tdd-tools nato court harness" .
+
+<ni:///blake3;PLACEHOLDER-sut> a earl:TestSubject, spdx-sw:Package ;
+    rdfs:label "System under test (genuine SUT)" ;
+    spdx-core:externalIdentifier <ni:///blake3;PLACEHOLDER-sut-extid> .       # VERIFY-AGAINST-SPEC
+
+# PLACEHOLDER external identifier; the real identifier is minted when the SUT is locked.
+<ni:///blake3;PLACEHOLDER-sut-extid> a spdx-core:ExternalIdentifier ;         # VERIFY-AGAINST-SPEC
+    spdx-core:externalIdentifierType
+        <https://spdx.org/rdf/3.0.1/terms/Core/ExternalIdentifierType/other> ;  # VERIFY-AGAINST-SPEC
+    spdx-core:identifier "PLACEHOLDER-sut-identifier" .                       # VERIFY-AGAINST-SPEC
+
+# ---------------------------------------------------------------------------
+# Courts N01..N19: canonical criterion node (shared with 25) gains oslc_qm:TestCase + label +
+# pillar; then genuine assertion (-assertion), result, mutant (saboteur) artifact, mutant assertion.
+# Pillar noted in rdfs:comment (registry.rs).
+# ---------------------------------------------------------------------------
+
+<ni:///blake3;PLACEHOLDER-N01> a oslc_qm:TestCase ;
+    rdfs:label "N01 MilSeparationCourt" ; rdfs:comment "Pillar: Security" .
+<ni:///blake3;PLACEHOLDER-N01-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N01 MilSeparation" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N01> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N01-result> .
+<ni:///blake3;PLACEHOLDER-N01-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N01-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N01 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N01-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N01-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N01> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N01-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N01-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N01-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N01-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N01 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N02> a oslc_qm:TestCase ;
+    rdfs:label "N02 OrthogonalityCourt" ; rdfs:comment "Pillar: Proof" .
+<ni:///blake3;PLACEHOLDER-N02-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N02 Orthogonality" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N02> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N02-result> .
+<ni:///blake3;PLACEHOLDER-N02-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N02-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N02 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N02-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N02-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N02> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N02-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N02-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N02-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N02-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N02 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N03> a oslc_qm:TestCase ;
+    rdfs:label "N03 BellLapadulaCourt" ; rdfs:comment "Pillar: Security" .
+<ni:///blake3;PLACEHOLDER-N03-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N03 BellLapadula" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N03> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N03-result> .
+<ni:///blake3;PLACEHOLDER-N03-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N03-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N03 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N03-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N03-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N03> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N03-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N03-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N03-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N03-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N03 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N04> a oslc_qm:TestCase ;
+    rdfs:label "N04 ZeroAmbientCourt" ; rdfs:comment "Pillar: Dossier" .
+<ni:///blake3;PLACEHOLDER-N04-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N04 ZeroAmbient" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N04> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N04-result> .
+<ni:///blake3;PLACEHOLDER-N04-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N04-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N04 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N04-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N04-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N04> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N04-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N04-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N04-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N04-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N04 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N05> a oslc_qm:TestCase ;
+    rdfs:label "N05 TimingCourt" ; rdfs:comment "Pillar: Timing" .
+<ni:///blake3;PLACEHOLDER-N05-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N05 Timing" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N05> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N05-result> .
+<ni:///blake3;PLACEHOLDER-N05-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N05-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N05 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N05-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N05-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N05> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N05-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N05-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N05-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N05-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N05 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N06> a oslc_qm:TestCase ;
+    rdfs:label "N06 DisasmCourt" ; rdfs:comment "Pillar: Timing" .
+<ni:///blake3;PLACEHOLDER-N06-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N06 Disasm" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N06> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N06-result> .
+<ni:///blake3;PLACEHOLDER-N06-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N06-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N06 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N06-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N06-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N06> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N06-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N06-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N06-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N06-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N06 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N07> a oslc_qm:TestCase ;
+    rdfs:label "N07 CacheCourt" ; rdfs:comment "Pillar: Timing" .
+<ni:///blake3;PLACEHOLDER-N07-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N07 Cache" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N07> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N07-result> .
+<ni:///blake3;PLACEHOLDER-N07-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N07-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N07 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N07-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N07-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N07> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N07-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N07-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N07-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N07-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N07 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N08> a oslc_qm:TestCase ;
+    rdfs:label "N08 HammingProfileCourt" ; rdfs:comment "Pillar: Security" .
+<ni:///blake3;PLACEHOLDER-N08-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N08 HammingProfile" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N08> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N08-result> .
+<ni:///blake3;PLACEHOLDER-N08-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N08-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N08 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N08-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N08-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N08> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N08-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N08-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N08-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N08-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N08 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N09> a oslc_qm:TestCase ;
+    rdfs:label "N09 SeuSingleBitCourt" ; rdfs:comment "Pillar: Resilience" .
+<ni:///blake3;PLACEHOLDER-N09-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N09 SeuSingleBit" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N09> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N09-result> .
+<ni:///blake3;PLACEHOLDER-N09-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N09-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N09 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N09-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N09-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N09> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N09-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N09-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N09-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N09-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N09 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N10> a oslc_qm:TestCase ;
+    rdfs:label "N10 SeuDoubleBitCourt" ; rdfs:comment "Pillar: Resilience" .
+<ni:///blake3;PLACEHOLDER-N10-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N10 SeuDoubleBit" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N10> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N10-result> .
+<ni:///blake3;PLACEHOLDER-N10-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N10-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N10 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N10-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N10-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N10> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N10-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N10-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N10-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N10-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N10 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N11> a oslc_qm:TestCase ;
+    rdfs:label "N11 TornWriteCourt" ; rdfs:comment "Pillar: Resilience" .
+<ni:///blake3;PLACEHOLDER-N11-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N11 TornWrite" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N11> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N11-result> .
+<ni:///blake3;PLACEHOLDER-N11-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N11-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N11 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N11-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N11-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N11> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N11-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N11-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N11-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N11-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N11 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N12> a oslc_qm:TestCase ;
+    rdfs:label "N12 ClockGlitchCourt" ; rdfs:comment "Pillar: Resilience" .
+<ni:///blake3;PLACEHOLDER-N12-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N12 ClockGlitch" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N12> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N12-result> .
+<ni:///blake3;PLACEHOLDER-N12-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N12-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N12 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N12-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N12-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N12> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N12-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N12-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N12-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N12-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N12 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N13> a oslc_qm:TestCase ;
+    rdfs:label "N13 WcetCourt" ; rdfs:comment "Pillar: Timing" .
+<ni:///blake3;PLACEHOLDER-N13-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N13 Wcet" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N13> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N13-result> .
+<ni:///blake3;PLACEHOLDER-N13-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N13-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N13 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N13-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N13-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N13> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N13-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N13-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N13-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N13-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N13 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N14> a oslc_qm:TestCase ;
+    rdfs:label "N14 Cast32ThrashCourt" ; rdfs:comment "Pillar: Resilience" .
+<ni:///blake3;PLACEHOLDER-N14-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N14 Cast32Thrash" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N14> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N14-result> .
+<ni:///blake3;PLACEHOLDER-N14-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N14-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N14 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N14-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N14-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N14> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N14-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N14-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N14-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N14-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N14 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N15> a oslc_qm:TestCase ;
+    rdfs:label "N15 LivenessCourt" ; rdfs:comment "Pillar: Proof" .
+<ni:///blake3;PLACEHOLDER-N15-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N15 Liveness" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N15> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N15-result> .
+<ni:///blake3;PLACEHOLDER-N15-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N15-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N15 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N15-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N15-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N15> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N15-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N15-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N15-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N15-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N15 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N16> a oslc_qm:TestCase ;
+    rdfs:label "N16 StackBoundCourt" ; rdfs:comment "Pillar: Dossier" .
+<ni:///blake3;PLACEHOLDER-N16-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N16 StackBound" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N16> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N16-result> .
+<ni:///blake3;PLACEHOLDER-N16-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N16-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N16 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N16-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N16-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N16> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N16-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N16-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N16-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N16-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N16 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N17> a oslc_qm:TestCase ;
+    rdfs:label "N17 KatCourt" ; rdfs:comment "Pillar: Security" .
+<ni:///blake3;PLACEHOLDER-N17-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N17 Kat" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N17> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N17-result> .
+<ni:///blake3;PLACEHOLDER-N17-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N17-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N17 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N17-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N17-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N17> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N17-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N17-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N17-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N17-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N17 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N18> a oslc_qm:TestCase ;
+    rdfs:label "N18 EntropyCourt" ; rdfs:comment "Pillar: Security" .
+<ni:///blake3;PLACEHOLDER-N18-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N18 Entropy" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N18> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N18-result> .
+<ni:///blake3;PLACEHOLDER-N18-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N18-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N18 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N18-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N18-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N18> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N18-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N18-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N18-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N18-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N18 mutant cassette (placeholder)" .
+
+<ni:///blake3;PLACEHOLDER-N19> a oslc_qm:TestCase ;
+    rdfs:label "N19 ReproducibleCourt" ; rdfs:comment "Pillar: Proof" .
+<ni:///blake3;PLACEHOLDER-N19-assertion> a earl:Assertion, sacm:AssertedCounterEvidence ;
+    rdfs:label "N19 Reproducible" ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-sut> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N19> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N19-result> .
+<ni:///blake3;PLACEHOLDER-N19-result> a earl:TestResult ; earl:outcome earl:cantTell .
+<ni:///blake3;PLACEHOLDER-N19-mutant> a spdx-core:Artifact, earl:TestSubject ;
+    rdfs:label "N19 saboteur mutant" ; prov:wasDerivedFrom <ni:///blake3;PLACEHOLDER-sut> .
+<ni:///blake3;PLACEHOLDER-N19-mutant-assertion> a earl:Assertion ;
+    earl:assertedBy <ni:///blake3;PLACEHOLDER-tool> ;
+    earl:subject <ni:///blake3;PLACEHOLDER-N19-mutant> ;
+    earl:test <ni:///blake3;PLACEHOLDER-N19> ;
+    earl:mode earl:automatic ;
+    earl:result <ni:///blake3;PLACEHOLDER-N19-mutant-result> .
+<ni:///blake3;PLACEHOLDER-N19-mutant-result> a earl:TestResult ; earl:outcome earl:failed ;
+    earl:pointer <ni:///blake3;PLACEHOLDER-N19-mutant-cassette> .
+<ni:///blake3;PLACEHOLDER-N19-mutant-cassette> a oslc_qm:TestExecutionRecord ;
+    rdfs:label "N19 mutant cassette (placeholder)" .
+
+# ---------------------------------------------------------------------------
+# Honest scoping (ScopingRecord) as sacm:AssertedContext, attached per court.
+# Fields: spec_mandate, delivered_evidence, is_full_spec_scale, bound.
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-N05-scope> a sacm:AssertedContext ;
+    rdfs:label "N05 ScopingRecord (timing)" ;
+    rdfs:comment "spec_mandate / delivered_evidence / is_full_spec_scale / bound per src/nato/disclosure.rs" ;
+    dcterms:description "Patrol cycles required vs delivered; record values minted at run time" ;
+    sacm:isAbout <ni:///blake3;PLACEHOLDER-N05-assertion> .  # VERIFY-AGAINST-SPEC (sacm:isAbout)
+
+# Metrics (dqv:Metric). Illustrative attachment to N05 (timing court); re-point per court at run time.
+<ni:///blake3;PLACEHOLDER-metric-patrol-required> a dqv:Metric ;
+    rdfs:label "patrol cycles required" ; dqv:expectedDataType xsd:integer .
+<ni:///blake3;PLACEHOLDER-metric-patrol-delivered> a dqv:Metric ;
+    rdfs:label "patrol cycles delivered" ; dqv:expectedDataType xsd:integer .
+<ni:///blake3;PLACEHOLDER-metric-welford-variance> a dqv:Metric ;
+    rdfs:label "Welford variance" ; dqv:expectedDataType xsd:double .
+<ni:///blake3;PLACEHOLDER-metric-dudect-t> a dqv:Metric ;
+    rdfs:label "dudect |t|" ; dqv:expectedDataType xsd:double .
+<ni:///blake3;PLACEHOLDER-metric-piranha-cusum> a dqv:Metric ;
+    rdfs:label "PIRANHA CUSUM drift" ; dqv:expectedDataType xsd:double .
+
+<ni:///blake3;PLACEHOLDER-N05-m-required> a dqv:QualityMeasurement ;
+    dqv:computedOn <ni:///blake3;PLACEHOLDER-N05-assertion> ;
+    dqv:isMeasurementOf <ni:///blake3;PLACEHOLDER-metric-patrol-required> ;
+    dqv:value "0"^^xsd:integer ; qudt:unit unit:NUM .
+<ni:///blake3;PLACEHOLDER-N05-m-delivered> a dqv:QualityMeasurement ;
+    dqv:computedOn <ni:///blake3;PLACEHOLDER-N05-assertion> ;
+    dqv:isMeasurementOf <ni:///blake3;PLACEHOLDER-metric-patrol-delivered> ;
+    dqv:value "0"^^xsd:integer ; qudt:unit unit:NUM .
+<ni:///blake3;PLACEHOLDER-N05-m-welford> a dqv:QualityMeasurement ;
+    dqv:computedOn <ni:///blake3;PLACEHOLDER-N05-assertion> ;
+    dqv:isMeasurementOf <ni:///blake3;PLACEHOLDER-metric-welford-variance> ;
+    dqv:value "0.0"^^xsd:double ; qudt:unit unit:UNITLESS .
+<ni:///blake3;PLACEHOLDER-N05-m-dudect> a dqv:QualityMeasurement ;
+    dqv:computedOn <ni:///blake3;PLACEHOLDER-N05-assertion> ;
+    dqv:isMeasurementOf <ni:///blake3;PLACEHOLDER-metric-dudect-t> ;
+    dqv:value "0.0"^^xsd:double ; qudt:unit unit:UNITLESS .
+<ni:///blake3;PLACEHOLDER-N05-m-cusum> a dqv:QualityMeasurement ;
+    dqv:computedOn <ni:///blake3;PLACEHOLDER-N05-assertion> ;
+    dqv:isMeasurementOf <ni:///blake3;PLACEHOLDER-metric-piranha-cusum> ;
+    dqv:value "0.0"^^xsd:double ; qudt:unit unit:UNITLESS .
+
+# ---------------------------------------------------------------------------
+# N20 DossierCourt: assurance case package aggregating N01..N19 assertions.
+# (-package IRI; bare N20 is the earl:TestCriterion in 25-manifest-admission.ttl.)
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-N20-package> a sacm:AssuranceCasePackage ;   # VERIFY-AGAINST-SPEC
+    rdfs:label "N20 Dossier" ; rdfs:comment "Pillar: Dossier; DossierCourt::control_default()" ;
+    sacm:contains <ni:///blake3;PLACEHOLDER-claim>,             # VERIFY-AGAINST-SPEC (sacm:contains)
+        <ni:///blake3;PLACEHOLDER-N20-inf> .
+
+<ni:///blake3;PLACEHOLDER-claim> a sacm:Claim ;
+    rdfs:label "SUT satisfies the 19-court NATO assurance matrix (N01-N19) within disclosed scope" .
+
+<ni:///blake3;PLACEHOLDER-N20-inf> a sacm:AssertedInference ;
+    rdfs:label "N01..N19 support the dossier claim" ;
+    sacm:target <ni:///blake3;PLACEHOLDER-claim> ;              # VERIFY-AGAINST-SPEC
+    sacm:source
+        <ni:///blake3;PLACEHOLDER-N01-assertion>, <ni:///blake3;PLACEHOLDER-N02-assertion>,
+        <ni:///blake3;PLACEHOLDER-N03-assertion>, <ni:///blake3;PLACEHOLDER-N04-assertion>,
+        <ni:///blake3;PLACEHOLDER-N05-assertion>, <ni:///blake3;PLACEHOLDER-N06-assertion>,
+        <ni:///blake3;PLACEHOLDER-N07-assertion>, <ni:///blake3;PLACEHOLDER-N08-assertion>,
+        <ni:///blake3;PLACEHOLDER-N09-assertion>, <ni:///blake3;PLACEHOLDER-N10-assertion>,
+        <ni:///blake3;PLACEHOLDER-N11-assertion>, <ni:///blake3;PLACEHOLDER-N12-assertion>,
+        <ni:///blake3;PLACEHOLDER-N13-assertion>, <ni:///blake3;PLACEHOLDER-N14-assertion>,
+        <ni:///blake3;PLACEHOLDER-N15-assertion>, <ni:///blake3;PLACEHOLDER-N16-assertion>,
+        <ni:///blake3;PLACEHOLDER-N17-assertion>, <ni:///blake3;PLACEHOLDER-N18-assertion>,
+        <ni:///blake3;PLACEHOLDER-N19-assertion> .              # VERIFY-AGAINST-SPEC (sacm:source)
+
+# ---------------------------------------------------------------------------
+# SHACL
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-shapes> a owl:Ontology ;
+    sh:declare
+        [ sh:prefix "earl" ; sh:namespace "http://www.w3.org/ns/earl#"^^xsd:anyURI ] ,
+        [ sh:prefix "prov" ; sh:namespace "http://www.w3.org/ns/prov#"^^xsd:anyURI ] ,
+        [ sh:prefix "sacm" ; sh:namespace "https://www.omg.org/spec/SACM/"^^xsd:anyURI ] ,
+        [ sh:prefix "oslc_qm" ; sh:namespace "http://open-services.net/ns/qm#"^^xsd:anyURI ] ,
+        [ sh:prefix "spdx-sw" ; sh:namespace "https://spdx.org/rdf/3.0.1/terms/Software/"^^xsd:anyURI ] .
+
+# Result shape: outcome restricted to passed/failed/cantTell; failure carries a cassette pointer.
+<ni:///blake3;PLACEHOLDER-shape-result> a sh:NodeShape ;
+    sh:targetClass earl:TestResult ;
+    sh:property [ sh:path earl:outcome ; sh:order 1 ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ( earl:passed earl:failed earl:cantTell ) ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "earl:failed result must carry earl:pointer to an oslc_qm:TestExecutionRecord cassette" ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-shapes> ;
+        sh:select """
+            SELECT $this WHERE {
+              $this earl:outcome earl:failed .
+              FILTER NOT EXISTS { $this earl:pointer ?p . ?p a oslc_qm:TestExecutionRecord }
+            }""" ] .
+
+<ni:///blake3;PLACEHOLDER-shape-assertion> a sh:NodeShape ;
+    sh:targetClass earl:Assertion ;
+    sh:property [ sh:path earl:assertedBy ; sh:order 1 ; sh:minCount 1 ; sh:class earl:Software ] ;
+    sh:property [ sh:path earl:subject ; sh:order 2 ; sh:minCount 1 ; sh:class earl:TestSubject ] ;
+    sh:property [ sh:path earl:test ; sh:order 3 ; sh:minCount 1 ; sh:class earl:TestCriterion ] ;
+    sh:property [ sh:path earl:mode ; sh:order 4 ; sh:minCount 1 ; sh:hasValue earl:automatic ] ;
+    sh:property [ sh:path earl:result ; sh:order 5 ; sh:minCount 1 ; sh:class earl:TestResult ] .
+
+# Saboteur positive-control law: every genuine-SUT assertion (sacm:AssertedCounterEvidence) must have
+# at least one mutant assertion on the same criterion whose outcome is earl:failed. Warning severity
+# while instance state is UNVERIFIED (all outcomes earl:cantTell, so every court is flagged).
+<ni:///blake3;PLACEHOLDER-shape-evidence> a sh:NodeShape ;
+    sh:targetClass sacm:AssertedCounterEvidence ;   # VERIFY-AGAINST-SPEC
+    sh:severity sh:Warning ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "genuine-SUT assertion has no earl:failed mutant assertion (saboteur positive control unproven)" ;
+        sh:prefixes <ni:///blake3;PLACEHOLDER-shapes> ;
+        sh:select """
+            SELECT $this WHERE {
+              $this earl:subject ?sut ; earl:test ?t .
+              FILTER NOT EXISTS {
+                ?ma earl:test ?t ; earl:subject ?m ; earl:result ?r .
+                ?r earl:outcome earl:failed .
+                ?m prov:wasDerivedFrom ?sut .
+              }
+            }""" ] .
+
+# Counter-evidence side: outcome may be passed, failed, or cantTell (no forced verdict).
+<ni:///blake3;PLACEHOLDER-shape-counter> a sh:NodeShape ;
+    sh:targetClass sacm:AssertedCounterEvidence ;   # VERIFY-AGAINST-SPEC
+    sh:property [
+        sh:path ( earl:result earl:outcome ) ; sh:order 1 ; sh:minCount 1 ;
+        sh:in ( earl:passed earl:failed earl:cantTell ) ;
+        sh:message "AssertedCounterEvidence result outcome must be earl:passed, earl:failed or earl:cantTell"
+    ] .
+
+# Mutant subjects must derive from a genuine SUT.
+<ni:///blake3;PLACEHOLDER-shape-mutant> a sh:NodeShape ;
+    sh:targetClass spdx-core:Artifact ;
+    sh:property [ sh:path prov:wasDerivedFrom ; sh:order 1 ; sh:minCount 1 ; sh:class spdx-sw:Package ] .

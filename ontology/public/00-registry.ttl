@@ -1,0 +1,160 @@
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix sh:      <http://www.w3.org/ns/shacl#> .
+
+# v26.11.30 zero-private-namespaces registry. Core W3C meta vocabularies
+# (rdf, rdfs, owl, xsd, dcterms, sh) are the only non-registry prefixes.
+
+[] a owl:Ontology ;
+  rdfs:label "Public vocabulary registry (v26.11.30)" ;
+  rdfs:comment """Machine-readable registry of the public vocabularies admitted for ontology/public/*.ttl. The ontology identity is an RFC 6920 ni:///blake3;<hex> URI whose digest is stamped at projection time; no private URN/HTTP namespace is minted here.""" ;
+  owl:imports
+    <http://www.w3.org/ns/prov#>,
+    <http://purl.org/net/p-plan#>,
+    <https://spdx.org/rdf/3.0.1/terms/Core/>,
+    <https://spdx.org/rdf/3.0.1/terms/Software/>,
+    <https://spdx.org/rdf/3.0.1/terms/Security/>,
+    <https://spdx.org/rdf/3.0.1/terms/Build/>,
+    <http://www.w3.org/ns/sosa/>,
+    <http://www.w3.org/ns/ssn/>,
+    <http://www.w3.org/ns/ssn/systems/>,
+    <http://qudt.org/schema/qudt/>,
+    <http://qudt.org/vocab/unit/>,
+    <http://qudt.org/vocab/quantitykind/>,
+    <http://www.w3.org/2006/time#>,
+    <http://www.w3.org/ns/shacl#>,
+    <http://www.w3.org/ns/odrl/2/>,
+    <https://w3id.org/airo#>,
+    <http://open-services.net/ns/qm#>,
+    <http://open-services.net/ns/rm#>,
+    <http://www.w3.org/ns/earl#>,
+    <https://www.omg.org/spec/SACM/>,
+    <https://ocel-standard.org/ontology/>,
+    <http://www.w3.org/ns/dqv#>,
+    <https://www.w3.org/2018/credentials#>,
+    <https://w3id.org/security#>,
+    <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/>,
+    <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/> ;
+  rdfs:seeAlso
+    <http://www.w3.org/ns/prov#>,
+    <http://purl.org/net/p-plan#>,
+    <https://spdx.org/rdf/3.0.1/terms/Core/>,
+    <https://spdx.org/rdf/3.0.1/terms/Software/>,
+    <https://spdx.org/rdf/3.0.1/terms/Security/>,
+    <https://spdx.org/rdf/3.0.1/terms/Build/>,
+    <http://www.w3.org/ns/sosa/>,
+    <http://www.w3.org/ns/ssn/>,
+    <http://www.w3.org/ns/ssn/systems/>,
+    <http://qudt.org/schema/qudt/>,
+    <http://qudt.org/vocab/unit/>,
+    <http://qudt.org/vocab/quantitykind/>,
+    <http://www.w3.org/2006/time#>,
+    <http://www.w3.org/ns/shacl#>,
+    <http://www.w3.org/ns/odrl/2/>,
+    <https://w3id.org/airo#>,
+    <http://open-services.net/ns/qm#>,
+    <http://open-services.net/ns/rm#>,
+    <http://www.w3.org/ns/earl#>,
+    <https://www.omg.org/spec/SACM/>,
+    <https://ocel-standard.org/ontology/>,
+    <http://www.w3.org/ns/dqv#>,
+    <https://www.w3.org/2018/credentials#>,
+    <https://w3id.org/security#>,
+    <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/>,
+    <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/> .
+
+# ---- Registry entries (subject = normative namespace IRI) ----
+
+<http://www.w3.org/ns/prov#> dcterms:publisher "W3C" ;
+  dcterms:description "PROV-O: provenance of entities, activities, agents." .
+<http://purl.org/net/p-plan#> dcterms:publisher "P-Plan authors (Garijo, Gil; Ontology Engineering Group)" ;
+  dcterms:description "P-Plan: plans, steps, variables and their execution provenance." .
+<https://spdx.org/rdf/3.0.1/terms/Core/> dcterms:publisher "SPDX Project (Linux Foundation)" ;
+  dcterms:description "SPDX 3.0.1 Core: elements, relationships, hashes, external identifiers." .
+<https://spdx.org/rdf/3.0.1/terms/Software/> dcterms:publisher "SPDX Project (Linux Foundation)" ;
+  dcterms:description "SPDX 3.0.1 Software: packages, files, SBOMs." .
+<https://spdx.org/rdf/3.0.1/terms/Security/> dcterms:publisher "SPDX Project (Linux Foundation)" ;
+  dcterms:description "SPDX 3.0.1 Security: vulnerabilities, VEX assessment relationships." .
+<https://spdx.org/rdf/3.0.1/terms/Build/> dcterms:publisher "SPDX Project (Linux Foundation)" ;
+  dcterms:description "SPDX 3.0.1 Build: build process and environment description." .
+<http://www.w3.org/ns/sosa/> dcterms:publisher "W3C / OGC" ;
+  dcterms:description "SOSA: sensors, observations, samples, actuators." .
+<http://www.w3.org/ns/ssn/> dcterms:publisher "W3C / OGC" ;
+  dcterms:description "SSN: systems, stimuli, properties and deployments." .
+<http://www.w3.org/ns/ssn/systems/> dcterms:publisher "W3C / OGC" ;
+  dcterms:description "SSN System: system capabilities, conditions, operating ranges." .
+<http://qudt.org/schema/qudt/> dcterms:publisher "QUDT.org (NASA / TopQuadrant)" ;
+  dcterms:description "QUDT schema: quantities, units, dimension vectors, values." .
+<http://qudt.org/vocab/unit/> dcterms:publisher "QUDT.org (NASA / TopQuadrant)" ;
+  dcterms:description "QUDT unit instances." .
+<http://qudt.org/vocab/quantitykind/> dcterms:publisher "QUDT.org (NASA / TopQuadrant)" ;
+  dcterms:description "QUDT quantity-kind instances." .
+<http://www.w3.org/2006/time#> dcterms:publisher "W3C / OGC" ;
+  dcterms:description "OWL-Time: instants, intervals, durations, temporal order." .
+<http://www.w3.org/ns/shacl#> dcterms:publisher "W3C" ;
+  dcterms:description "SHACL: shapes and constraints over RDF graphs." .
+<http://www.w3.org/ns/odrl/2/> dcterms:publisher "W3C" ;
+  dcterms:description "ODRL: permissions, prohibitions, obligations, policies." .
+<https://w3id.org/airo#> dcterms:publisher "ADAPT Centre (AIRO authors)" ;
+  dcterms:description "AIRO: AI risk ontology aligned to the EU AI Act and ISO 31000." .
+<http://open-services.net/ns/qm#> dcterms:publisher "OASIS OSLC Quality Management TC" ;
+  dcterms:description "OSLC QM: test plans, test cases, test scripts, test results." .
+<http://open-services.net/ns/rm#> dcterms:publisher "OASIS OSLC Requirements Management TC" ;
+  dcterms:description "OSLC RM: requirements and requirement collections." .
+<http://www.w3.org/ns/earl#> dcterms:publisher "W3C" ;
+  dcterms:description "EARL: evaluation and report language for test assertions and outcomes." .
+<https://www.omg.org/spec/SACM/> dcterms:publisher "Object Management Group (OMG)" ;
+  dcterms:description "SACM: structured assurance case metamodel (claims, argument, evidence)." .
+<https://ocel-standard.org/ontology/> dcterms:publisher "OCEL Standard Initiative (Process and Data Science, RWTH Aachen)" ;
+  dcterms:description "OCEL: object-centric event logs." .
+<http://www.w3.org/ns/dqv#> dcterms:publisher "W3C" ;
+  dcterms:description "DQV: data quality metrics, measurements, dimensions." .
+<https://www.w3.org/2018/credentials#> dcterms:publisher "W3C" ;
+  dcterms:description "VC data model: verifiable credentials and presentations." .
+<https://w3id.org/security#> dcterms:publisher "W3C Credentials Community Group" ;
+  dcterms:description "Security vocabulary: proofs, keys, controllers, data integrity." .
+<https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/> dcterms:publisher "EDM Council (FIBO)" ;
+  dcterms:description "FIBO FND Contracts: contract, party, obligation, term modelling." .
+<https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/> dcterms:publisher "EDM Council (FIBO)" ;
+  dcterms:description "FIBO FND Legal Capacity: legal capacity and authority of parties." .
+
+# ---- Shapes (blank-node NodeShapes, sh:name only) ----
+
+[] a sh:NodeShape ;
+  sh:name "RegistryEntryHasPublisherAndDescription" ;
+  sh:targetSubjectsOf dcterms:publisher ;
+  sh:property [ sh:path dcterms:publisher ; sh:order 1 ; sh:minCount 1 ] ;
+  sh:property [ sh:path dcterms:description ; sh:order 2 ; sh:minCount 1 ] .
+
+# ---- Namespace-closure rule (NOT executable here; for the gate script) ----
+# Run against the union graph of ontology/public/*.ttl; a non-empty result
+# (ASK returns false for any offending term) means the gate fails. Gate
+# script supplies ?registered (VALUES of the namespaces above plus the W3C
+# meta namespaces rdf/rdfs/owl/xsd/dcterms/sh).
+#
+# ASK {
+#   FILTER NOT EXISTS {
+#     { ?s ?p ?o } UNION { ?s a ?o . BIND(?o AS ?cls) }
+#     VALUES ?ns { <http://www.w3.org/ns/prov#> <http://purl.org/net/p-plan#>
+#       <https://spdx.org/rdf/3.0.1/terms/Core/> <https://spdx.org/rdf/3.0.1/terms/Software/>
+#       <https://spdx.org/rdf/3.0.1/terms/Security/> <https://spdx.org/rdf/3.0.1/terms/Build/>
+#       <http://www.w3.org/ns/sosa/> <http://www.w3.org/ns/ssn/> <http://www.w3.org/ns/ssn/systems/>
+#       <http://qudt.org/schema/qudt/> <http://qudt.org/vocab/unit/> <http://qudt.org/vocab/quantitykind/>
+#       <http://www.w3.org/2006/time#> <http://www.w3.org/ns/shacl#> <http://www.w3.org/ns/odrl/2/>
+#       <https://w3id.org/airo#> <http://open-services.net/ns/qm#> <http://open-services.net/ns/rm#>
+#       <http://www.w3.org/ns/earl#> <https://www.omg.org/spec/SACM/> <https://ocel-standard.org/ontology/>
+#       <http://www.w3.org/ns/dqv#> <https://www.w3.org/2018/credentials#> <https://w3id.org/security#>
+#       <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/>
+#       <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/>
+#       <http://www.w3.org/1999/02/22-rdf-syntax-ns#> <http://www.w3.org/2000/01/rdf-schema#>
+#       <http://www.w3.org/2002/07/owl#> <http://www.w3.org/2001/XMLSchema#>
+#       <http://purl.org/dc/terms/> <ni:///> <did:key:> }
+#     FILTER(isIRI(?t) && STRSTARTS(STR(?t), STR(?ns)))
+#   }
+# }
+# Operational form: for each IRI ?t in {subjects, predicates, objects of rdf:type}
+# assert EXISTS ?ns in registered with STRSTARTS(STR(?t), STR(?ns)). The gate
+# script iterates ?t; the single-ASK form above is a schematic.

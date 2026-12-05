@@ -1,0 +1,261 @@
+# 50-seal.ttl -- dossier envelope seal, key custody, accreditation guard, balance-sheet rule.
+#
+# ZERO private namespaces: every term is a registered public term, a blank node, or a
+#   placeholder content-address IRI ni:///blake3;PLACEHOLDER-seal-<slug> (to be replaced by the
+#   real BLAKE3 digest of the node's canonical form at seal time).
+#
+# Source facts (read from Rust, not invented):
+#   src/ledger/dossier_wire.rs  DOSSIER_FORMAT "CTT-DOSSIER-v1"; fields format, court_receipts,
+#                               merkle_root (32 B, 64 hex), key_id (8 B, 16 hex), signature, sealed_at.
+#   src/ledger/signing/keys.rs  ML-DSA-65 seed 32 B; key_id = BLAKE3(pubkey)[..8]; seed from OS CSPRNG
+#                               (getrandom) on first use, persisted 0600 (persistent software key);
+#                               rotate() = fresh entropy.
+#   src/rig_compiler/pipeline.rs CNSA 2.0 suite: ML-DSA-87 (pk 2592 B, sig 4627 B) + SHA-512 subject.
+#                               ML-DSA-65 default (sig 3309 B = 6618 hex chars per dossier_wire.rs).
+#
+# UNSUPPORTED: source has no hardware-token / air-gapped custody path, no ephemeral-zeroized-key
+#   dossier path and no "deterministic test key" flag. Signer::from_seed([..]) exists (tests).
+#   The three custody classes below are OPERATIONAL VOCABULARY modelled here, not Rust enums.
+#
+# GAPS (no public term found; expressed via sh:sparql / rdfs:comment):
+#   - boolean "accredited" flag: modelled as sacm:assertionDeclaration "accredited"
+#     (VERIFY-AGAINST-SPEC; SACM has no accreditation boolean).
+#   - blake3 in SPDX HashAlgorithm: not published; RULE (applied in 10-cold-sut.ttl and here):
+#     blake3 := spdx-core:algorithm HashAlgorithm/other + spdx-core:comment "blake3". No /blake3 IRI.
+#   - key_id (8-byte BLAKE3 prefix of public key): no public property; carried as the did:key IRI
+#     of the sec:verificationMethod target (the id is derivable from the key).
+#   - custody classes (KeyGeneration subtypes): no public ontology; ni: placeholder class IRIs.
+#   - FIBO property names (hasContractualElement, hasContractStatus, isGovernedBy): VERIFY-AGAINST-SPEC.
+
+@prefix rdf:       <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:      <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:       <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:       <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:        <http://www.w3.org/ns/shacl#> .
+@prefix prov:      <http://www.w3.org/ns/prov#> .
+@prefix cred:      <https://www.w3.org/2018/credentials#> .
+@prefix sec:       <https://w3id.org/security#> .
+@prefix spdx-core: <https://spdx.org/rdf/3.0.1/terms/Core/> .          # VERIFY-AGAINST-SPEC
+@prefix earl:      <http://www.w3.org/ns/earl#> .
+@prefix sacm:      <https://www.omg.org/spec/SACM/> .                   # IRI per 00-registry.ttl
+@prefix oslc_rm:   <http://open-services.net/ns/rm#> .
+@prefix fibo-ctr:  <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/> .   # VERIFY-AGAINST-SPEC
+@prefix fibo-lcap: <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/> . # registered IRI; ContingentLiability term VERIFY-AGAINST-SPEC
+
+<ni:///blake3;PLACEHOLDER-seal-ontology>
+    a owl:Ontology ;
+    rdfs:label "chicago-tdd-tools seal ontology" ;
+    rdfs:comment "Dossier envelope as VerifiablePresentation sealed by DataIntegrityProof; key custody; accreditation guard." .
+
+# ---------------------------------------------------------------- Custody classes (placeholder IRIs)
+
+<ni:///blake3;PLACEHOLDER-seal-hardware-custody>
+    a owl:Class ;
+    rdfs:subClassOf prov:Activity ;
+    rdfs:label "Hardware custody key generation" ;
+    rdfs:comment "Hardware-token or air-gapped key generation. The activity's rdfs:comment must describe the custody affidavit. Not present in Rust source (UNSUPPORTED header)." .
+
+<ni:///blake3;PLACEHOLDER-seal-ephemeral-zeroized-csprng>
+    a owl:Class ;
+    rdfs:subClassOf prov:Activity ;
+    rdfs:label "Ephemeral zeroized CSPRNG key generation" ;
+    rdfs:comment "Fresh OS CSPRNG seed, zeroized after use (keys.rs uses Zeroizing; KeyStore also persists the seed 0600, so that path is persistent-software, not ephemeral)." .
+
+<ni:///blake3;PLACEHOLDER-seal-deterministic-test-key>
+    a owl:Class ;
+    rdfs:subClassOf prov:Activity ;
+    rdfs:label "Deterministic test key generation" ;
+    rdfs:comment "Key derived from a fixed seed (e.g. Signer::from_seed([0x41;32])). Never accreditation-grade." .
+
+# ---------------------------------------------------------------- Shapes
+
+# Dossier (cred:VerifiablePresentation): dual roots as spdx-core:verifiedUsing hashes + sec:proof.
+<ni:///blake3;PLACEHOLDER-seal-dossier-shape>
+    a sh:NodeShape ;
+    sh:targetClass cred:VerifiablePresentation ;
+    rdfs:comment "CTT-DOSSIER-v1 (dossier_wire.rs DOSSIER_FORMAT). Dual roots: one blake3, one sha512 (each an spdx-core:Hash). Rust source today carries only the 32-byte merkle_root; the sha512 root is the CNSA 2.0 subject binding (pipeline.rs, 64 B)." ;
+    sh:property [ sh:order 1 ; sh:path spdx-core:verifiedUsing ; sh:minCount 2 ;
+                  sh:class spdx-core:Hash ;
+                  sh:message "Dossier requires dual blake3 + sha512 roots (spdx-core:verifiedUsing)." ] ;
+    sh:property [ sh:order 3 ; sh:path spdx-core:verifiedUsing ;
+                  sh:qualifiedValueShape [
+                      sh:property [ sh:order 1 ; sh:path spdx-core:algorithm ; sh:minCount 1 ;
+                          sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/other> ] ;
+                      sh:property [ sh:order 2 ; sh:path spdx-core:comment ; sh:minCount 1 ;
+                          sh:hasValue "blake3" ] ] ;
+                  sh:qualifiedMinCount 1 ;
+                  sh:message "Dossier requires at least one blake3 root (spdx-core:Hash with algorithm other + comment blake3)." ] ;
+    sh:property [ sh:order 4 ; sh:path spdx-core:verifiedUsing ;
+                  sh:qualifiedValueShape [
+                      sh:property [ sh:order 1 ; sh:path spdx-core:algorithm ; sh:minCount 1 ;
+                          sh:hasValue <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/sha512> ] ] ;
+                  sh:qualifiedMinCount 1 ;
+                  sh:message "Dossier requires at least one sha512 root (spdx-core:Hash with algorithm sha512)." ] ;
+    sh:property [ sh:order 2 ; sh:path sec:proof ; sh:minCount 1 ; sh:class sec:DataIntegrityProof ] .
+
+# Proof: cryptosuite is a plain xsd:string naming the W3C Data Integrity cryptosuite.
+# VERIFY-AGAINST-SPEC: no registered W3C cryptosuite string for ML-DSA yet.
+#   "mldsa65" = NIST FIPS 204 ML-DSA-65 (pk 1952 B, sig 3309 B).
+#   "mldsa87" = NIST FIPS 204 ML-DSA-87, CNSA 2.0 (pk 2592 B, sig 4627 B).
+<ni:///blake3;PLACEHOLDER-seal-proof-shape>
+    a sh:NodeShape ;
+    sh:targetClass sec:DataIntegrityProof ;
+    sh:property [ sh:order 1 ; sh:path sec:cryptosuite ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:datatype xsd:string ;
+                  sh:in ( "mldsa65" "mldsa87" ) ] ;
+    sh:property [ sh:order 2 ; sh:path sec:verificationMethod ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:class sec:Multikey ;
+                  sh:nodeKind sh:IRI ;
+                  sh:pattern "^did:key:z" ;
+                  sh:message "Verification method is a did:key multikey (did:key:z... multibase/multicodec; ML-DSA multicodec code VERIFY-AGAINST-SPEC). Its did:key IRI carries the key identity (key_id = BLAKE3(pubkey)[..8])." ] .
+
+# Sealing key: custody class via prov:wasGeneratedBy is mandatory.
+<ni:///blake3;PLACEHOLDER-seal-sealing-key-shape>
+    a sh:NodeShape ;
+    sh:targetClass sec:Multikey ;
+    sh:property [ sh:order 1 ; sh:path prov:wasGeneratedBy ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:class prov:Activity ;
+                  sh:message "Key custody class (prov:wasGeneratedBy) is mandatory." ] .
+
+# Hardware custody: the generating activity is described by an affidavit comment.
+<ni:///blake3;PLACEHOLDER-seal-hardware-custody-shape>
+    a sh:NodeShape ;
+    sh:targetClass <ni:///blake3;PLACEHOLDER-seal-hardware-custody> ;
+    sh:property [ sh:order 1 ; sh:path rdfs:comment ; sh:minCount 1 ;
+                  sh:message "Hardware custody activity must carry an rdfs:comment describing the custody affidavit." ] .
+
+# ---------------------------------------------------------------- Exemplar instances
+# One focus node per shape (dossier, proof, sealing key, hardware custody). PLACEHOLDER IRIs;
+# hash values are all-zero hex placeholders satisfying the lowercase-hex patterns.
+
+<ni:///blake3;PLACEHOLDER-seal-exemplar-dossier>
+    a cred:VerifiablePresentation ;
+    spdx-core:verifiedUsing <ni:///blake3;PLACEHOLDER-seal-exemplar-root-blake3>,
+                            <ni:///blake3;PLACEHOLDER-seal-exemplar-root-sha512> ;
+    sec:proof <ni:///blake3;PLACEHOLDER-seal-exemplar-proof> .
+
+<ni:///blake3;PLACEHOLDER-seal-exemplar-root-blake3>
+    a spdx-core:Hash ;
+    spdx-core:algorithm <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/other> ;
+    spdx-core:comment "blake3" ;
+    spdx-core:hashValue "0000000000000000000000000000000000000000000000000000000000000000" .
+
+<ni:///blake3;PLACEHOLDER-seal-exemplar-root-sha512>
+    a spdx-core:Hash ;
+    spdx-core:algorithm <https://spdx.org/rdf/3.0.1/terms/Core/HashAlgorithm/sha512> ;
+    spdx-core:hashValue "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" .
+
+<ni:///blake3;PLACEHOLDER-seal-exemplar-proof>
+    a sec:DataIntegrityProof ;
+    sec:cryptosuite "mldsa65" ;
+    sec:verificationMethod <did:key:zPLACEHOLDER-seal-exemplar> .
+
+<did:key:zPLACEHOLDER-seal-exemplar>
+    a sec:Multikey ;
+    prov:wasGeneratedBy <ni:///blake3;PLACEHOLDER-seal-exemplar-keygen> .
+
+<ni:///blake3;PLACEHOLDER-seal-exemplar-keygen>
+    a <ni:///blake3;PLACEHOLDER-seal-hardware-custody>, prov:Activity ;
+    rdfs:comment "Exemplar custody affidavit: key generated in an air-gapped hardware token (placeholder)." .
+
+# ---------------------------------------------------------------- Accreditation guard
+# A proof by a deterministic test key can never support an accredited sacm:Claim.
+# Linkage: sacm:Claim --sec:proof--> sec:DataIntegrityProof; accredited := sacm:assertionDeclaration "accredited".
+
+<ni:///blake3;PLACEHOLDER-seal-no-test-key-accreditation-shape>
+    a sh:NodeShape ;
+    sh:targetClass sacm:Claim ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:order 1 ;
+        sh:message "Accredited claim is supported by a proof whose verification key is a deterministic test key." ;
+        sh:select """
+            PREFIX sacm: <https://www.omg.org/spec/SACM/>
+            PREFIX sec:  <https://w3id.org/security#>
+            PREFIX prov: <http://www.w3.org/ns/prov#>
+            SELECT $this ?proof
+            WHERE {
+              $this sacm:assertionDeclaration ?decl ;
+                    sec:proof ?proof .
+              FILTER ( LCASE(REPLACE(STR(?decl), "^\\\\s+|\\\\s+$", "", "g")) = "accredited" )
+              ?proof sec:verificationMethod ?key .
+              ?key prov:wasGeneratedBy ?gen .
+              ?gen a <ni:///blake3;PLACEHOLDER-seal-deterministic-test-key> .
+            }
+        """ ;
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:order 2 ;
+        sh:message "Accredited claim has a supporting proof with no custody-classed key (NOT EXISTS custody)." ;
+        sh:select """
+            PREFIX sacm: <https://www.omg.org/spec/SACM/>
+            PREFIX sec:  <https://w3id.org/security#>
+            PREFIX prov: <http://www.w3.org/ns/prov#>
+            SELECT $this ?proof
+            WHERE {
+              $this sacm:assertionDeclaration ?decl ;
+                    sec:proof ?proof .
+              FILTER ( LCASE(REPLACE(STR(?decl), "^\\\\s+|\\\\s+$", "", "g")) = "accredited" )
+              FILTER NOT EXISTS {
+                ?proof sec:verificationMethod ?key .
+                ?key prov:wasGeneratedBy ?gen .
+                ?gen a ?genclass .
+                FILTER ( ?genclass IN ( <ni:///blake3;PLACEHOLDER-seal-hardware-custody>,
+                                        <ni:///blake3;PLACEHOLDER-seal-ephemeral-zeroized-csprng> ) )
+              }
+            }
+        """ ;
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:order 3 ;
+        sh:message "Accredited claim has no sec:proof." ;
+        sh:select """
+            PREFIX sacm: <https://www.omg.org/spec/SACM/>
+            PREFIX sec:  <https://w3id.org/security#>
+            SELECT $this ?decl
+            WHERE {
+              $this sacm:assertionDeclaration ?decl .
+              FILTER ( LCASE(REPLACE(STR(?decl), "^\\\\s+|\\\\s+$", "", "g")) = "accredited" )
+              FILTER NOT EXISTS { $this sec:proof ?anyproof }
+            }
+        """ ;
+    ] .
+
+# ---------------------------------------------------------------- Balance-sheet consequence (SHACL-AF rule)
+# earl:failed on an oslc_rm:Requirement under an ACTIVE fibo-ctr:Contract
+# entails a fibo-lcap:ContingentLiability. Rule, not OWL punning.
+# Linkage (FIBO property names VERIFY-AGAINST-SPEC):
+#   contract fibo-ctr:hasContractualElement requirement ; contract fibo-ctr:hasContractStatus "active".
+#   liability prov:wasDerivedFrom assertion ; liability fibo-ctr:isGovernedBy contract.
+
+<ni:///blake3;PLACEHOLDER-seal-contingent-liability-rule>
+    a sh:NodeShape ;
+    sh:targetClass earl:Assertion ;
+    sh:rule [
+        a sh:SPARQLRule ;
+        sh:order 1 ;
+        rdfs:comment "failed assertion on contracted requirement under active contract => ContingentLiability" ;
+        sh:construct """
+            PREFIX prov:      <http://www.w3.org/ns/prov#>
+            PREFIX earl:      <http://www.w3.org/ns/earl#>
+            PREFIX oslc_rm:   <http://open-services.net/ns/rm#>
+            PREFIX fibo-ctr:  <https://spec.edmcouncil.org/fibo/ontology/FND/Agreements/Contracts/>
+            PREFIX fibo-lcap: <https://spec.edmcouncil.org/fibo/ontology/FND/Law/LegalCapacity/>
+            CONSTRUCT {
+              ?liab a fibo-lcap:ContingentLiability ;
+                    prov:wasDerivedFrom $this ;
+                    fibo-ctr:isGovernedBy ?contract .
+            }
+            WHERE {
+              $this earl:result ?res ; earl:subject ?req .
+              ?res earl:outcome earl:failed .
+              ?req a oslc_rm:Requirement .
+              ?contract a fibo-ctr:Contract ;
+                        fibo-ctr:hasContractualElement ?req ;
+                        fibo-ctr:hasContractStatus "active" .
+              BIND ( IRI( CONCAT( "ni:///sha-256;", SHA256( CONCAT( STR($this), STR(?contract) ) ) ) ) AS ?liab )
+            }
+        """ ;
+    ] .

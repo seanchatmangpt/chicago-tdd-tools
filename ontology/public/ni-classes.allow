@@ -1,0 +1,16 @@
+# ni: IRIs permitted in predicate / rdf:type / sh:targetClass / sh:class / sh:path position.
+# One IRI per line; a trailing '*' makes the line a prefix. '#' lines are comments.
+# `public_ontology_gate.py --strict-ni` refuses any ni: IRI in such a position not listed here.
+# Regenerate the exact current set with `public_ontology_gate.py --emit-ni-allow`.
+# Grandfathered stems (grounded by reading the ttl files; tighten to exact IRIs via --emit-ni-allow):
+ni:///blake3;PLACEHOLDER-wire-class-*
+ni:///blake3;PLACEHOLDER-wire-path-*
+ni:///blake3;PLACEHOLDER-seal-hardware-custody
+ni:///blake3;PLACEHOLDER-seal-ephemeral-zeroized-csprng
+ni:///blake3;PLACEHOLDER-seal-deterministic-test-key
+# 25-manifest-admission.ttl declares prefix m: <ni:///blake3;PLACEHOLDER-manifest->
+ni:///blake3;PLACEHOLDER-manifest-*
+# 30-graphlaw.ttl declares prefix ni: <ni:///blake3;PLACEHOLDER-graphlaw->
+ni:///blake3;PLACEHOLDER-graphlaw-*
+# an earlier revision of 30-graphlaw.ttl declared prefix ni: <ni:///sha-256;>
+ni:///sha-256;*

@@ -1,0 +1,381 @@
+# 20-birds.ttl -- Iron Bird / Copper Bird / Power Bird as W3C SOSA/SSN.
+# Source of fields: src/rig_compiler/digital_twin.rs (BusFrame, BusFault, ActuatorOutput,
+# run_iron_bird/run_copper_bird/run_power_bird), manifest.rs (ContractsSpec, SafetyEnvelope,
+# SIG_* keys), telemetry.rs (TelemetrySummary: max_execution_us, rss bytes).
+# Public vocabularies only (W3C SOSA/SSN/TIME/PROV/SHACL, QUDT, RDFS, OWL). Named nodes are
+# content-addressed ni:///blake3;PLACEHOLDER-birds-<slug> IRIs (RFC 6920; projection stamps the
+# digest) or blank nodes. Uncertain terms: # VERIFY-AGAINST-SPEC.
+
+@prefix rdf:        <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:       <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:        <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:        <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh:         <http://www.w3.org/ns/shacl#> .
+@prefix sosa:       <http://www.w3.org/ns/sosa/> .
+@prefix ssn:        <http://www.w3.org/ns/ssn/> .
+@prefix ssn-system: <http://www.w3.org/ns/ssn/systems/> .
+@prefix time:       <http://www.w3.org/2006/time#> .
+@prefix prov:       <http://www.w3.org/ns/prov#> .
+@prefix qudt:       <http://qudt.org/schema/qudt/> .
+@prefix unit:       <http://qudt.org/vocab/unit/> .
+
+<ni:///blake3;PLACEHOLDER-birds-ontology> a owl:Ontology ;
+    rdfs:label "Iron/Copper/Power Bird digital twin (SOSA/SSN)" ;
+    owl:imports <http://www.w3.org/ns/sosa/> , <http://www.w3.org/ns/ssn/> ,
+                <http://www.w3.org/ns/ssn/systems/> , <http://www.w3.org/2006/time> ,
+                <http://www.w3.org/ns/prov#> ; # registry namespace (00-registry.ttl)
+    rdfs:comment "Quantities are qudt:QuantityValue. NaN/INF are excluded by the finite sh:minInclusive/sh:maxInclusive bounds on xsd:double: xsd:double admits NaN, INF, -INF lexically, but SHACL range comparison against NaN is false and INF exceeds maxInclusive, so both are refused. Mirrors RigError::InvalidEnvelopeBounds (is_finite) in manifest.rs." .
+
+# ---------------------------------------------------------------------------
+# Observable / actuatable properties (SIG_* keys in manifest.rs)
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-birds-aoa> a sosa:ObservableProperty , sosa:ActuatableProperty ; rdfs:label "aoa_deg" .
+<ni:///blake3;PLACEHOLDER-birds-load-factor> a sosa:ObservableProperty ; rdfs:label "load_factor_g" .
+<ni:///blake3;PLACEHOLDER-birds-pitch-cmd> a sosa:ActuatableProperty ; rdfs:label "pitch_cmd_deg" .
+<ni:///blake3;PLACEHOLDER-birds-neutron-flux> a sosa:ObservableProperty ; rdfs:label "neutron_flux_pct" .
+<ni:///blake3;PLACEHOLDER-birds-coolant-pressure> a sosa:ObservableProperty ; rdfs:label "coolant_pressure_bar" .
+<ni:///blake3;PLACEHOLDER-birds-core-temp> a sosa:ObservableProperty ; rdfs:label "core_temp_c" .
+<ni:///blake3;PLACEHOLDER-birds-execution-latency> a sosa:ObservableProperty ; rdfs:label "execution_us" .
+<ni:///blake3;PLACEHOLDER-birds-resident-set> a sosa:ObservableProperty ; rdfs:label "rss_bytes" .
+<ni:///blake3;PLACEHOLDER-birds-stack-usage> a sosa:ObservableProperty ; rdfs:label "stack_bytes" .
+<ni:///blake3;PLACEHOLDER-birds-scram-action> a sosa:ActuatableProperty ; rdfs:label "FailClosedAction::Scram" .
+<ni:///blake3;PLACEHOLDER-birds-alternate-law-action> a sosa:ActuatableProperty ; rdfs:label "FailClosedAction::RevertToAlternateLaw" .
+
+# ---------------------------------------------------------------------------
+# Iron Bird: nominal closed-loop kinematics/control ticks (run_iron_bird; BirdsSpec.iron_bird)
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-birds-iron-bird> a sosa:Platform ;
+    sosa:hosts <ni:///blake3;PLACEHOLDER-birds-iron-sensor-primary> ,
+               <ni:///blake3;PLACEHOLDER-birds-iron-sensor-secondary> ,
+               <ni:///blake3;PLACEHOLDER-birds-iron-sensor-tertiary> ,
+               <ni:///blake3;PLACEHOLDER-birds-iron-actuator> ,
+               <ni:///blake3;PLACEHOLDER-birds-iron-actuator-aoa> ;
+    rdfs:label "Iron Bird" ;
+    rdfs:comment "Nominal closed-loop kinematics/control ticks (run_iron_bird; BirdsSpec.iron_bird)." .
+
+<ni:///blake3;PLACEHOLDER-birds-iron-sensor-primary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-iron-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-neutron-flux> ;
+    rdfs:comment "BusFrame.primary_sensor (redundant channel 1): AoA/pitch in deg or neutron flux in percent." .
+<ni:///blake3;PLACEHOLDER-birds-iron-sensor-secondary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-iron-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-coolant-pressure> ;
+    rdfs:comment "BusFrame.secondary_sensor (redundant channel 2): INS/pitot deg or pressure in bar." .
+<ni:///blake3;PLACEHOLDER-birds-iron-sensor-tertiary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-iron-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-core-temp> ;
+    rdfs:comment "BusFrame.tertiary_sensor (redundant channel 3): INS/pitot deg or core temperature in deg C." .
+<ni:///blake3;PLACEHOLDER-birds-iron-actuator-aoa> a sosa:Actuator ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-iron-bird> ;
+    sosa:actsOnProperty <ni:///blake3;PLACEHOLDER-birds-aoa> ;
+    rdfs:comment "Angle-of-attack stimulus actuator (drives the aoa_deg actuatable property)." .
+<ni:///blake3;PLACEHOLDER-birds-iron-actuator> a sosa:Actuator ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-iron-bird> ;
+    sosa:actsOnProperty <ni:///blake3;PLACEHOLDER-birds-pitch-cmd> ,
+                        <ni:///blake3;PLACEHOLDER-birds-scram-action> ,
+                        <ni:///blake3;PLACEHOLDER-birds-alternate-law-action> .
+
+# ---------------------------------------------------------------------------
+# Copper Bird: fieldbus fault-injection harness (run_copper_bird; BirdsSpec.copper_bird)
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-birds-copper-bird> a sosa:Platform , ssn:System ;
+    sosa:hosts <ni:///blake3;PLACEHOLDER-birds-copper-sensor-primary> ,
+               <ni:///blake3;PLACEHOLDER-birds-copper-sensor-secondary> ,
+               <ni:///blake3;PLACEHOLDER-birds-copper-sensor-tertiary> ,
+               <ni:///blake3;PLACEHOLDER-birds-copper-actuator> ;
+    ssn-system:hasSystemCapability <ni:///blake3;PLACEHOLDER-birds-fieldbus-capability> ;
+    ssn-system:inCondition <ni:///blake3;PLACEHOLDER-birds-bus-fault-none> ,
+                           <ni:///blake3;PLACEHOLDER-birds-bus-fault-torn-frame> ,
+                           <ni:///blake3;PLACEHOLDER-birds-bus-fault-crc> ,
+                           <ni:///blake3;PLACEHOLDER-birds-bus-fault-babbling> ,
+                           <ni:///blake3;PLACEHOLDER-birds-bus-fault-stale-ring> ;
+    rdfs:label "Copper Bird fieldbus" ;
+    rdfs:comment "Fieldbus fault-injection harness (run_copper_bird; BirdsSpec.copper_bird)." .
+
+<ni:///blake3;PLACEHOLDER-birds-copper-sensor-primary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-neutron-flux> .
+<ni:///blake3;PLACEHOLDER-birds-copper-sensor-secondary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-coolant-pressure> .
+<ni:///blake3;PLACEHOLDER-birds-copper-sensor-tertiary> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-aoa> , <ni:///blake3;PLACEHOLDER-birds-core-temp> .
+<ni:///blake3;PLACEHOLDER-birds-copper-actuator> a sosa:Actuator ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sosa:actsOnProperty <ni:///blake3;PLACEHOLDER-birds-pitch-cmd> , <ni:///blake3;PLACEHOLDER-birds-scram-action> .
+
+<ni:///blake3;PLACEHOLDER-birds-fieldbus-capability> a ssn-system:SystemCapability ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-execution-latency> ;
+    ssn-system:hasSystemProperty <ni:///blake3;PLACEHOLDER-birds-fieldbus-frequency> ,
+                                 <ni:///blake3;PLACEHOLDER-birds-fieldbus-latency> ;
+    ssn-system:inCondition <ni:///blake3;PLACEHOLDER-birds-bus-fault-none> ;
+    ssn-system:hasSurvivalRange <ni:///blake3;PLACEHOLDER-birds-survival-fieldbus> ;
+    rdfs:comment "Nominal-frame capability; tick period = ContractsSpec.tick_budget_us." .
+
+<ni:///blake3;PLACEHOLDER-birds-survival-fieldbus> a ssn-system:SurvivalRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-execution-latency> ;
+    rdfs:comment "Fieldbus survival range: execution latency between 0 and the WCET budget." ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ;
+                      qudt:numericValue "0.0"^^xsd:double ; qudt:value "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ;
+                      qudt:numericValue "4500.0"^^xsd:double ; qudt:value "4500.0"^^xsd:double ] .
+
+# Value carriers use rdf:value (no public frame-rate/latency value predicate is needed).
+<ni:///blake3;PLACEHOLDER-birds-fieldbus-frequency> a ssn-system:Frequency ;
+    rdfs:comment "Frame rate; reciprocal of tick_budget_us (VERIFY-AGAINST-SPEC: ssn-system:Frequency is a SystemProperty class; value carrier is rdf:value)." ;
+    rdf:value [
+        a qudt:QuantityValue ;
+        qudt:unit unit:MicroSEC ; qudt:numericValue "10000.0"^^xsd:double ;
+        rdfs:comment "Frame PERIOD in us (tick_budget_us); unit:HZ is outside the sh:in unit whitelist by design, so period is carried instead."
+    ] .
+# Frame period 10000 us (aerospace reference manifest); naval reference is 5000 us.
+<ni:///blake3;PLACEHOLDER-birds-fieldbus-latency> a ssn-system:Latency ;
+    rdf:value [
+        a qudt:QuantityValue ;
+        qudt:unit unit:MicroSEC ; qudt:numericValue "4500.0"^^xsd:double ;
+        rdfs:comment "wcet_budget_us of aerospace_flight_control_toml()."
+    ] .
+
+<ni:///blake3;PLACEHOLDER-birds-bus-fault-none> a ssn-system:Condition ; rdfs:label "BusFault::None" ;
+    rdfs:comment "Fault-injection condition; individuals mirror enum BusFault." .
+<ni:///blake3;PLACEHOLDER-birds-bus-fault-torn-frame> a ssn-system:Condition ; rdfs:label "BusFault::TornFrame" ;
+    rdfs:comment "Incomplete/split frame straddling a tick boundary." .
+<ni:///blake3;PLACEHOLDER-birds-bus-fault-crc> a ssn-system:Condition ; rdfs:label "BusFault::CrcCorruption" .
+<ni:///blake3;PLACEHOLDER-birds-bus-fault-babbling> a ssn-system:Condition ; rdfs:label "BusFault::BabblingIdiotFlood" .
+<ni:///blake3;PLACEHOLDER-birds-bus-fault-stale-ring> a ssn-system:Condition ; rdfs:label "BusFault::StaleRingBuffer" .
+
+# ---------------------------------------------------------------------------
+# Power Bird: brownout/restart harness (run_power_bird; BirdsSpec.power_bird)
+# Condition transitions over time:ProperInterval + PROV restart boundary
+# ---------------------------------------------------------------------------
+<ni:///blake3;PLACEHOLDER-birds-power-bird> a sosa:Platform ;
+    sosa:hosts <ni:///blake3;PLACEHOLDER-birds-power-sensor> ;
+    ssn-system:inCondition <ni:///blake3;PLACEHOLDER-birds-power-nominal> ,
+                           <ni:///blake3;PLACEHOLDER-birds-power-brownout> ;
+    rdfs:label "Power Bird" ;
+    rdfs:comment "Brownout/restart harness (run_power_bird; BirdsSpec.power_bird)." .
+<ni:///blake3;PLACEHOLDER-birds-power-sensor> a sosa:Sensor ;
+    sosa:isHostedBy <ni:///blake3;PLACEHOLDER-birds-power-bird> ;
+    sosa:observes <ni:///blake3;PLACEHOLDER-birds-resident-set> .
+
+# Condition-to-interval binding uses time:hasTime (public TIME predicate).
+<ni:///blake3;PLACEHOLDER-birds-power-nominal> a ssn-system:Condition ; rdfs:label "nominal supply" ;
+    time:hasTime <ni:///blake3;PLACEHOLDER-birds-power-interval-nominal> ,
+                 <ni:///blake3;PLACEHOLDER-birds-power-interval-recovered> .
+<ni:///blake3;PLACEHOLDER-birds-power-brownout> a ssn-system:Condition ;
+    rdfs:label "brownout (ExternalSutKernel::brownout_reset)" ;
+    time:hasTime <ni:///blake3;PLACEHOLDER-birds-power-interval-brownout> .
+
+<ni:///blake3;PLACEHOLDER-birds-power-interval-nominal> a time:ProperInterval ;
+    time:intervalMeets <ni:///blake3;PLACEHOLDER-birds-power-interval-brownout> .
+<ni:///blake3;PLACEHOLDER-birds-power-interval-brownout> a time:ProperInterval ;
+    time:intervalMeets <ni:///blake3;PLACEHOLDER-birds-power-interval-recovered> .
+<ni:///blake3;PLACEHOLDER-birds-power-interval-recovered> a time:ProperInterval .
+
+# Restart boundary: the pre-brownout entity is invalidated, the post-restart entity generated.
+<ni:///blake3;PLACEHOLDER-birds-kernel-state-pre-brownout> a prov:Entity ;
+    prov:wasInvalidatedBy <ni:///blake3;PLACEHOLDER-birds-brownout-restart> ;
+    prov:qualifiedInvalidation [ a prov:Invalidation ;
+        prov:activity <ni:///blake3;PLACEHOLDER-birds-brownout-restart> ] .
+<ni:///blake3;PLACEHOLDER-birds-kernel-state-post-restart> a prov:Entity ;
+    prov:wasGeneratedBy <ni:///blake3;PLACEHOLDER-birds-brownout-restart> ;
+    prov:qualifiedGeneration [ a prov:Generation ;
+        prov:activity <ni:///blake3;PLACEHOLDER-birds-brownout-restart> ] .
+<ni:///blake3;PLACEHOLDER-birds-brownout-restart> a prov:Activity ;
+    rdfs:label "brownout restart boundary" ;
+    prov:startedAtTime "1970-01-01T00:00:00Z"^^xsd:dateTime ; # placeholder; projection stamps real times
+    time:hasTime <ni:///blake3;PLACEHOLDER-birds-power-interval-brownout> .
+
+# ---------------------------------------------------------------------------
+# Operating envelope and survival ceilings
+# Bounds use qudt:lowerBound / qudt:upperBound # VERIFY-AGAINST-SPEC (QUDT schema)
+# ---------------------------------------------------------------------------
+# Aerospace reference envelopes (env-aoa, env-load-factor, env-pitch-cmd).
+<ni:///blake3;PLACEHOLDER-birds-operating-range-aoa> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-aoa> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "-5.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "15.0"^^xsd:double ] .
+
+<ni:///blake3;PLACEHOLDER-birds-operating-range-load-factor> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-load-factor> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:G ; qudt:numericValue "-1.0"^^xsd:double ] ; # VERIFY-AGAINST-SPEC unit:G
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:G ; qudt:numericValue "2.5"^^xsd:double ] .
+
+<ni:///blake3;PLACEHOLDER-birds-operating-range-pitch-cmd> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-pitch-cmd> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "-30.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:DEG ; qudt:numericValue "30.0"^^xsd:double ] .
+
+# Naval reference envelopes (env-neutron-flux, env-coolant-pressure, env-core-temp).
+<ni:///blake3;PLACEHOLDER-birds-operating-range-flux> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-neutron-flux> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:PERCENT ; qudt:numericValue "105.0"^^xsd:double ] .
+
+<ni:///blake3;PLACEHOLDER-birds-operating-range-pressure> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-coolant-pressure> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:BAR ; qudt:numericValue "140.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:BAR ; qudt:numericValue "165.0"^^xsd:double ] .
+
+<ni:///blake3;PLACEHOLDER-birds-operating-range-temp> a ssn-system:OperatingRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-core-temp> ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:DEG_C ; qudt:numericValue "250.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:DEG_C ; qudt:numericValue "330.0"^^xsd:double ] .
+
+# Survival ceilings (ContractsSpec): WCET <= tick period; stack ceiling max_stack_bytes;
+# zero_rss_drift => delta 0 bytes. One SurvivalRange per ceiling (single qudt:upperBound each).
+<ni:///blake3;PLACEHOLDER-birds-survival-wcet> a ssn-system:SurvivalRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-execution-latency> ;
+    rdfs:comment "WCET ceiling: execution latency <= tick period." ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:MicroSEC ; qudt:numericValue "4500.0"^^xsd:double ] .
+<ni:///blake3;PLACEHOLDER-birds-survival-stack> a ssn-system:SurvivalRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-stack-usage> ;
+    rdfs:comment "Stack ceiling: max_stack_bytes." ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "65536.0"^^xsd:double ] .
+<ni:///blake3;PLACEHOLDER-birds-survival-rss-drift> a ssn-system:SurvivalRange ;
+    ssn:forProperty <ni:///blake3;PLACEHOLDER-birds-resident-set> ;
+    rdfs:comment "RSS drift ceiling: zero_rss_drift => delta 0 bytes." ;
+    qudt:lowerBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] ;
+    qudt:upperBound [ a qudt:QuantityValue ; qudt:unit unit:BYTE ; qudt:numericValue "0.0"^^xsd:double ] .
+
+# ---------------------------------------------------------------------------
+# SHACL: dimensional integrity
+# ---------------------------------------------------------------------------
+[] a sh:NodeShape ;
+    rdfs:label "QuantityShape" ;
+    sh:targetClass qudt:QuantityValue ;
+    sh:property [
+        sh:order 0 ;
+        sh:path qudt:unit ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+        sh:in ( unit:DEG unit:G unit:BAR unit:DEG_C unit:PERCENT unit:MicroSEC unit:BYTE ) ;
+        sh:message "quantity requires exactly one qudt:unit from the admitted unit list"
+    ] ;
+    sh:property [
+        sh:order 1 ;
+        sh:path qudt:numericValue ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:double ;
+        sh:minInclusive -1.0e12 ; sh:maxInclusive 1.0e12 ;   # finite bounds; excludes NaN/INF
+        sh:message "numericValue must be exactly one finite xsd:double (no NaN/INF)"
+    ] .
+
+# Per-unit tighter physical bounds (unit-conditional).
+# NEGATIVE-CONTROL NOTE: the three SPARQL constraints below (Deg/Percent/Byte) are not tripped by
+# any instance in this graph. A negative control would be e.g. a qudt:QuantityValue with
+# qudt:unit unit:BYTE and qudt:numericValue -1.0 (must violate ByteQuantityShape); no such
+# bad data is committed here by design.
+[] a sh:NodeShape ;
+    rdfs:label "DegQuantityShape" ;
+    sh:targetClass qudt:QuantityValue ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "unit:DEG value outside [-360,360]" ;
+        sh:select """SELECT $this ?value WHERE {
+            $this <http://qudt.org/schema/qudt/unit> <http://qudt.org/vocab/unit/DEG> ;
+                  <http://qudt.org/schema/qudt/numericValue> ?value .
+            FILTER (?value < -360.0 || ?value > 360.0) }"""
+    ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "PercentQuantityShape" ;
+    sh:targetClass qudt:QuantityValue ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "unit:PERCENT value outside [0,200]" ;
+        sh:select """SELECT $this ?value WHERE {
+            $this <http://qudt.org/schema/qudt/unit> <http://qudt.org/vocab/unit/PERCENT> ;
+                  <http://qudt.org/schema/qudt/numericValue> ?value .
+            FILTER (?value < 0.0 || ?value > 200.0) }"""
+    ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "ByteQuantityShape" ;
+    sh:targetClass qudt:QuantityValue ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "unit:BYTE value must be >= 0" ;
+        sh:select """SELECT $this ?value WHERE {
+            $this <http://qudt.org/schema/qudt/unit> <http://qudt.org/vocab/unit/BYTE> ;
+                  <http://qudt.org/schema/qudt/numericValue> ?value .
+            FILTER (?value < 0.0) }"""
+    ] .
+
+# ---------------------------------------------------------------------------
+# SHACL: structural shapes for the birds
+# ---------------------------------------------------------------------------
+[] a sh:NodeShape ;
+    rdfs:label "PlatformShape" ;
+    sh:targetNode <ni:///blake3;PLACEHOLDER-birds-iron-bird> ,
+                  <ni:///blake3;PLACEHOLDER-birds-copper-bird> ,
+                  <ni:///blake3;PLACEHOLDER-birds-power-bird> ;
+    sh:property [ sh:order 0 ; sh:path sosa:hosts ;
+                  sh:qualifiedValueShape [ sh:class sosa:Sensor ] ;
+                  sh:qualifiedMinCount 1 ;
+                  sh:message "bird platform must host at least one sosa:Sensor" ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "RedundancyShape" ;
+    sh:targetNode <ni:///blake3;PLACEHOLDER-birds-iron-bird> ,
+                  <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sh:property [ sh:order 0 ; sh:path sosa:hosts ;
+                  sh:qualifiedValueShape [ sh:class sosa:Sensor ] ;
+                  sh:qualifiedMinCount 3 ;
+                  sh:message "triplex redundancy: Iron/Copper Bird host >= 3 redundant sensors" ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "SensorShape" ;
+    sh:targetClass sosa:Sensor ;
+    sh:property [ sh:order 0 ; sh:path sosa:observes ; sh:minCount 1 ; sh:class sosa:ObservableProperty ] ;
+    sh:property [ sh:order 1 ; sh:path sosa:isHostedBy ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "ActuatorShape" ;
+    sh:targetClass sosa:Actuator ;
+    sh:property [ sh:order 0 ; sh:path sosa:actsOnProperty ; sh:minCount 1 ; sh:class sosa:ActuatableProperty ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "CopperFaultShape" ;
+    sh:targetNode <ni:///blake3;PLACEHOLDER-birds-copper-bird> ;
+    sh:property [ sh:order 0 ; sh:path ssn-system:inCondition ; sh:minCount 5 ;
+                  sh:message "Copper Bird declares None + 4 fault conditions (BusFault enum)" ] ;
+    sh:property [ sh:order 1 ; sh:path ssn-system:hasSystemCapability ; sh:minCount 1 ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "CapabilityShape" ;
+    sh:targetClass ssn-system:SystemCapability ;
+    sh:property [ sh:order 0 ; sh:path ssn-system:hasSurvivalRange ; sh:minCount 1 ;
+                  sh:message "capability requires a survival range" ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "OperatingRangeShape" ;
+    sh:targetClass ssn-system:OperatingRange ;
+    sh:property [ sh:order 0 ; sh:path qudt:lowerBound ; sh:minCount 1 ; sh:maxCount 1 ; sh:class qudt:QuantityValue ] ;
+    sh:property [ sh:order 1 ; sh:path qudt:upperBound ; sh:minCount 1 ; sh:maxCount 1 ; sh:class qudt:QuantityValue ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "SurvivalRangeShape" ;
+    sh:targetClass ssn-system:SurvivalRange ;
+    sh:property [ sh:order 0 ; sh:path ssn:forProperty ; sh:minCount 1 ] ;
+    sh:property [ sh:order 1 ; sh:path qudt:upperBound ; sh:minCount 1 ; sh:maxCount 1 ; sh:class qudt:QuantityValue ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "RestartBoundaryShape" ;
+    sh:targetNode <ni:///blake3;PLACEHOLDER-birds-brownout-restart> ;
+    sh:property [ sh:order 0 ; sh:path time:hasTime ; sh:minCount 1 ; sh:class time:ProperInterval ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "PowerTransitionShape" ;
+    sh:targetNode <ni:///blake3;PLACEHOLDER-birds-power-nominal> ,
+                  <ni:///blake3;PLACEHOLDER-birds-power-brownout> ;
+    sh:property [ sh:order 0 ; sh:path time:hasTime ; sh:minCount 1 ; sh:class time:ProperInterval ] .
+
+[] a sh:NodeShape ;
+    rdfs:label "InvalidationShape" ;
+    sh:targetClass prov:Invalidation ;
+    sh:property [ sh:order 0 ; sh:path prov:activity ; sh:minCount 1 ; sh:maxCount 1 ] .
+[] a sh:NodeShape ;
+    rdfs:label "GenerationShape" ;
+    sh:targetClass prov:Generation ;
+    sh:property [ sh:order 0 ; sh:path prov:activity ; sh:minCount 1 ; sh:maxCount 1 ] .
