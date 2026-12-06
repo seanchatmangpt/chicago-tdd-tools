@@ -7,6 +7,18 @@ category    = "testing"
 license     = "MIT"
 production_ready = false
 
+[pack.ontology]
+path     = "ontology/ctt.ttl"
+examples = ["examples/sample-tickets.ttl"]
+
+[[pack.queries]]
+name = "acceptance-criteria"
+path = "queries/acceptance_criteria.rq"
+
+[[pack.queries]]
+name = "scaffold-stubs"
+path = "queries/scaffold_stubs.rq"
+
 [[pack.templates]]
 name        = "scaffold-stubs"
 path        = "templates/scaffold_stubs.rs.tera"

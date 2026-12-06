@@ -1,0 +1,48 @@
+receipt_id = "cr-N13-fb70eda81a53e47a"
+court_id = "N13"
+pillar = "Timing"
+name = "N13 wcet_bound"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "fb70eda81a53e47afff4c7b356b492c7b033661eebec66cfb167dfce1c644a73"
+timestamp_ms = 0
+
+[[metrics]]
+name = "branch_token_hits"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "heap_token_hits"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "semantics_corpus_len"
+kind = "u64"
+value_u64 = 64
+
+[[metrics]]
+name = "kernel_ops"
+kind = "u64"
+value_u64 = 35
+
+[[metrics]]
+name = "kernel_depth"
+kind = "u64"
+value_u64 = 12
+
+[[metrics]]
+name = "spec_target_cycles"
+kind = "u64"
+value_u64 = 12
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "WCET bound for the PN64 kernel: static op-count table against the <= 12-cycle spec target, include_str!-pinned zero-branch/zero-heap body audit, measured worst-case + 8-class lattice within the bound"
+delivered_evidence = "static table + compile-time-pinned body audit + 64-word worst-corpus semantics pinning + branched-mutant positive control"
+is_full_spec_scale = false
+bound = 'tier-3 measured legs (dependent-ALU calibration, worst-case timing, 8-class lattice sweep) are #[ignore = "nato-tier3"] and NOT in this adapter run; source-level op counts are the conservative direction'

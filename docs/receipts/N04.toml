@@ -1,0 +1,48 @@
+receipt_id = "cr-N04-812f5212f9c70e15"
+court_id = "N04"
+pillar = "Dossier"
+name = "N04 zero_ambient_authority"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "812f5212f9c70e15effce0a5720200339380d774fee18169be10cdefcc7bf3a4"
+timestamp_ms = 0
+
+[[metrics]]
+name = "modules_scanned"
+kind = "u64"
+value_u64 = 20
+
+[[metrics]]
+name = "banned_symbols_checked"
+kind = "u64"
+value_u64 = 5
+
+[[metrics]]
+name = "banned_hits"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "allowlist_violations"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "std_census_entries"
+kind = "u64"
+value_u64 = 18
+
+[[metrics]]
+name = "std_census"
+kind = "str"
+value_str = "std::time=3,std::hint::black_box=14,std::sync::atomic::AtomicU64::new=1,std::sync::atomic::Ordering::Relaxed=1,std::thread::sleep=2,std::time::Instant=3,std::panic::catch_unwind=1,std::panic::AssertUnwindSafe=1,std::cell::Cell=2,std::fmt=1,std::sync::OnceLock=1,std::sync::atomic=1,std::sync::mpsc=1,std::sync::Arc=1,std::hint::spin_loop=3,std::thread::spawn=7,std::thread::yield_now=2,std::cell::Cell::new=1"
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "zero ambient authority on the NATO state surface, corroborated at the binary tier (strata: wasm import census) and by a declared clock identity"
+delivered_evidence = "include_str!-based banned-symbol + allowlist static audit over the 20-module enumerated src/nato state set (N04 extension), with cfg(test) excision and scanner canaries"
+is_full_spec_scale = false
+bound = "binary-tier legs dropped (no wasm artifacts in this crate; no tick-source surface in the ported kernel) and disclosed; audited set excludes this scanner file (self-reference) and disasm.rs/stackbound.rs (ambient measurement harnesses audited by their own lanes N06/N16)"

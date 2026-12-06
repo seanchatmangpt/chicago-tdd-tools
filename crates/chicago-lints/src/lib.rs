@@ -36,10 +36,7 @@ mod lints;
 
 #[allow(rustc::internal)]
 #[unsafe(no_mangle)]
-pub fn register_lints(
-    sess: &rustc_session::Session,
-    lint_store: &mut rustc_lint::LintStore,
-) {
+pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint::LintStore) {
     dylint_linting::init_config(sess);
 
     lint_store.register_lints(&[
@@ -55,8 +52,11 @@ pub fn register_lints(
     lint_store.register_early_pass(|| Box::new(lints::no_async_raw_test::NoAsyncRawTest));
     lint_store.register_early_pass(|| Box::new(lints::no_println::NoPrintln::default()));
     lint_store.register_early_pass(|| Box::new(lints::no_direct_log::NoDirectLog::default()));
-    lint_store.register_late_pass(|_| Box::new(lints::unused_result_silenced::UnusedResultSilenced));
-    lint_store.register_early_pass(|| Box::new(lints::assert_without_message::AssertWithoutMessage::default()));
+    lint_store
+        .register_late_pass(|_| Box::new(lints::unused_result_silenced::UnusedResultSilenced));
+    lint_store.register_early_pass(|| {
+        Box::new(lints::assert_without_message::AssertWithoutMessage::default())
+    });
 }
 
 #[cfg(test)]

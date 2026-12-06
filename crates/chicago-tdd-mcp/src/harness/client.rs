@@ -19,7 +19,8 @@ use tokio::sync::Mutex;
 /// What the stub does when it receives a request it has no canned response for.
 #[derive(Debug, Clone, Copy)]
 pub enum UnmatchedPolicy {
-    /// Panic immediately — the test is wrong.
+    /// Record the unmatched call, return JSON-RPC error -32000; tests fail via
+    /// `McpStubServer::assert_no_unmatched`.
     FailFast,
     /// Return a JSON-RPC error with the given code.
     ReturnError(i32),
@@ -78,6 +79,7 @@ impl StubBuilder {
             tool_calls: self.tool_calls,
             policy: self.policy,
             recorded: Arc::new(Mutex::new(Vec::new())),
+            unmatched: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -88,6 +90,7 @@ pub struct McpStubServer {
     tool_calls: std::collections::HashMap<String, CallToolResult>,
     policy: UnmatchedPolicy,
     recorded: Arc<Mutex<Vec<RecordedRequest>>>,
+    unmatched: Arc<Mutex<Vec<String>>>,
 }
 
 impl McpStubServer {
@@ -100,6 +103,21 @@ impl McpStubServer {
     /// Return all requests received so far.
     pub async fn recorded_requests(&self) -> Vec<RecordedRequest> {
         self.recorded.lock().await.clone()
+    }
+
+    /// Tool names that were called without a registered response (FailFast policy).
+    pub async fn unmatched_calls(&self) -> Vec<String> {
+        self.unmatched.lock().await.clone()
+    }
+
+    /// Assert that no unregistered tool call was received.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any unmatched call was recorded.
+    pub async fn assert_no_unmatched(&self) {
+        let u = self.unmatched_calls().await;
+        assert!(u.is_empty(), "McpStubServer: unregistered tool calls: {u:?}");
     }
 
     /// Assert that the stub received a `tools/call` for `name` matching `matcher`.
@@ -142,6 +160,7 @@ impl ServerHandler for McpStubServer {
         _ctx: RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         let name = request.name.as_ref();
+        // Missing `arguments` is recorded as `Value::Null` (distinct from `{}`); intentional.
         let args = request
             .arguments
             .as_ref()
@@ -161,7 +180,12 @@ impl ServerHandler for McpStubServer {
 
         match self.policy {
             UnmatchedPolicy::FailFast => {
-                panic!("McpStubServer: unregistered tool call `{name}`");
+                self.unmatched.lock().await.push(name.to_string());
+                Err(rmcp::ErrorData {
+                    code: rmcp::model::ErrorCode(-32_000),
+                    message: format!("McpStubServer: unregistered tool call `{name}`").into(),
+                    data: None,
+                })
             }
             UnmatchedPolicy::ReturnError(code) => Err(rmcp::ErrorData {
                 code: rmcp::model::ErrorCode(code),

@@ -19,6 +19,22 @@ pub fn process(attempt: u32) {
     log::trace!("trace: {}", attempt);
 }
 
+// `cfg(not(test))` is production code: must warn.
+#[cfg(not(test))]
+mod prod_only {
+    pub fn f() {
+        log::warn!("production-only");
+    }
+}
+
+// Documented limit (early pass): imported macro paths are not resolved, so no warning.
+mod imported {
+    use crate::log::warn;
+    pub fn f() {
+        warn!("not flagged: known limit");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     pub fn debug_log() {

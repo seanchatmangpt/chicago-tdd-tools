@@ -1,0 +1,28 @@
+receipt_id = "cr-N19-b449eaf4cd4c643d"
+court_id = "N19"
+pillar = "Proof"
+name = "N19 reproducible_build"
+subject_sha = "emit-dossier-v261130"
+verdict = "Refused"
+digest = "b449eaf4cd4c643d6793bf13f623ecd6851f3c55f779200d142a37479a2335c2"
+timestamp_ms = 0
+
+[[metrics]]
+name = "receipt_present"
+kind = "bool"
+value_bool = false
+
+[[metrics]]
+name = "byte_identical"
+kind = "bool"
+value_bool = false
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "reproducible-build contract: double clean-target build compared byte-wise with toolchain identity and a mandatory 3-host not_run disclosure, admitted against the receipt schema"
+delivered_evidence = "typed skip: no receipt present — the court did not evaluate the candidate"
+is_full_spec_scale = false
+bound = "receipt absent at target/nato_reproducible_receipt.json; run bin/nato_reproducible_build.sh to produce one [typed skip reason: no receipt at target/nato_reproducible_receipt.json; run bin/nato_reproducible_build.sh to produce one]"

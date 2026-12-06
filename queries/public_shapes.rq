@@ -1,0 +1,30 @@
+# public_shapes.rq -- sh:NodeShape + sh:property rows from ontology/public/{20-birds,30-graphlaw,25-manifest-admission}.ttl
+# Mirrored inline in templates/public_shape_typestate.rs.tera frontmatter (Rule A); keep both in sync.
+PREFIX sh:   <http://www.w3.org/ns/shacl#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+PREFIX qudt: <http://qudt.org/schema/qudt/>
+
+SELECT ?shape ?slug ?path ?field ?order ?minCount ?maxCount ?datatype ?minInclusive ?maxInclusive ?unit
+WHERE {
+  ?shape a sh:NodeShape ;
+         sh:property ?p .
+  ?p sh:path ?path .
+  OPTIONAL { ?shape sh:targetClass ?target }
+  OPTIONAL { ?p sh:order ?o }
+  OPTIONAL { ?p sh:minCount ?mc }
+  OPTIONAL { ?p sh:maxCount ?xc }
+  OPTIONAL { ?p sh:datatype ?dt }
+  OPTIONAL { ?p sh:minInclusive ?mi }
+  OPTIONAL { ?p sh:maxInclusive ?xi }
+  OPTIONAL { ?p qudt:unit ?u }
+  BIND(COALESCE(?o, 0) AS ?order)
+  BIND(COALESCE(?mc, 0) AS ?minCount)
+  BIND(COALESCE(?xc, "") AS ?maxCount)
+  BIND(COALESCE(STR(?dt), "") AS ?datatype)
+  BIND(COALESCE(STR(?mi), "") AS ?minInclusive)
+  BIND(COALESCE(STR(?xi), "") AS ?maxInclusive)
+  BIND(COALESCE(STR(?u), "") AS ?unit)
+  BIND(LCASE(REPLACE(REPLACE(STR(COALESCE(?target, ?shape)), "^.*[#/]", ""), "[^A-Za-z0-9]", "_")) AS ?slug)
+  BIND(REPLACE(REPLACE(STR(?path), "^.*[#/]", ""), "[^A-Za-z0-9]", "_") AS ?field)
+}
+ORDER BY ?shape ?order

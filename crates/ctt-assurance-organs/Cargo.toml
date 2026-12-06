@@ -1,0 +1,43 @@
+[package]
+# Extracts the seven pure assurance organ families of chicago-tdd-tools into a feature-light
+# subcrate so external skeptics can path-depend without the broken lib surface
+# (src/nato/zero_ambient.rs E0716, src/rig_compiler/wasm_sut.rs E0658, src/core/alert.rs E0425).
+# Modules are #[path]-included from their existing locations: zero copies, single source of truth.
+name = "ctt-assurance-organs"
+version = "26.11.30"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Standalone workspace so cargo commands on this manifest do not fail against
+# the parent workspace's members list.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+toml = "1.1"
+blake3 = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+hex = "^0.4"
+wasm4pm-compat = { version = "26.6.26", features = ["formats"] }
+
+[dev-dependencies]
+tempfile = "^3.0"
+
+[features]
+default = ["rig-compiler"]
+# Same feature names as the parent crate so the modules' inner `#![cfg(feature = ...)]` gates
+# keep their meaning inside the subcrate.
+rig-compiler = ["all-assurance"]
+all-assurance = ["conformance", "nato"]
+conformance = []
+ledger = []
+nato = ["ledger", "conformance"]
+
+[lints.rust]
+warnings = "allow"
+missing_docs = "allow"

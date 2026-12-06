@@ -11,8 +11,10 @@ use crate::error::McpTestError;
 
 /// Spawn `cmd` as a child process and return a connected rmcp client service.
 ///
-/// The child's stdin and stdout are piped; the rmcp protocol handshake is NOT
-/// performed here — callers must call `initialize()` on the returned service.
+/// The child's stdin and stdout are piped, and the MCP `initialize` handshake IS
+/// performed here: `serve_client` sends `initialize`, awaits the reply, and sends
+/// `notifications/initialized` before returning. The returned service is ready for
+/// requests; callers must not re-initialize it.
 ///
 /// # Errors
 ///

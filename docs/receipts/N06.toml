@@ -1,0 +1,23 @@
+receipt_id = "cr-N06-f73083090f97954a"
+court_id = "N06"
+pillar = "Timing"
+name = "N06 branchless_disasm"
+subject_sha = "emit-dossier-v261130"
+verdict = "Fail"
+digest = "f73083090f97954ac0cec4c262ebb2ca3424f6083105add1796d318f51daeb17"
+timestamp_ms = 0
+
+[[metrics]]
+name = "accepted"
+kind = "bool"
+value_bool = false
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "zero conditional branches in the emitted PN64 step symbol across all tiers"
+delivered_evidence = "objdump census via scripts/n06_disasm_audit.sh"
+is_full_spec_scale = false
+bound = "audit probe failed before producing a receipt (spawn failure, unreadable receipt, nonzero exit, or malformed JSON); surfaced as Fail, never a silent pass"

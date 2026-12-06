@@ -1,0 +1,122 @@
+doc_format = "CTT-DOSSIER-TOML-v1"
+subject_sha = "emit-dossier-v261130"
+receipt_count = 20
+[[receipts]]
+court_id = "N01"
+receipt_id = "cr-N01-0e46fc96736fee87"
+verdict = "Pass"
+digest = "0e46fc96736fee8763a1b5b04936c1790ecd1198efcc2fc9866fa2f2bbf9fb7f"
+
+[[receipts]]
+court_id = "N02"
+receipt_id = "cr-N02-9a98442284e79fc5"
+verdict = "Pass"
+digest = "9a98442284e79fc507a515b8ecac51a10f78aaa5499d5cc818203a29cc5ae0d7"
+
+[[receipts]]
+court_id = "N03"
+receipt_id = "cr-N03-1c69d13580d663d9"
+verdict = "Pass"
+digest = "1c69d13580d663d92975fd9dc295b4cf7489a6b5b5f6762d761336791600b623"
+
+[[receipts]]
+court_id = "N04"
+receipt_id = "cr-N04-812f5212f9c70e15"
+verdict = "Pass"
+digest = "812f5212f9c70e15effce0a5720200339380d774fee18169be10cdefcc7bf3a4"
+
+[[receipts]]
+court_id = "N05"
+receipt_id = "cr-N05-f745039dedc86c41"
+verdict = "Pass"
+digest = "f745039dedc86c411d26482bcbf30ac1b872464a5c7e1e1a4584aa1aed7cf139"
+
+[[receipts]]
+court_id = "N06"
+receipt_id = "cr-N06-f73083090f97954a"
+verdict = "Fail"
+digest = "f73083090f97954ac0cec4c262ebb2ca3424f6083105add1796d318f51daeb17"
+
+[[receipts]]
+court_id = "N07"
+receipt_id = "cr-N07-94797011cadfd9d2"
+verdict = "Pass"
+digest = "94797011cadfd9d2aa6719516417da406b5cc5495c38c65b92e697538d68f28a"
+
+[[receipts]]
+court_id = "N08"
+receipt_id = "cr-N08-6697ef00e0d07947"
+verdict = "Pass"
+digest = "6697ef00e0d079477286bbde7ace0187323e7d466717000174105acf9cc674d2"
+
+[[receipts]]
+court_id = "N09"
+receipt_id = "cr-N09-57779c93b0c327eb"
+verdict = "Pass"
+digest = "57779c93b0c327ebcb7e0f4618e74345a836caa14a7a5be5e26856fb641fde60"
+
+[[receipts]]
+court_id = "N10"
+receipt_id = "cr-N10-6f63f95beee96a5c"
+verdict = "Pass"
+digest = "6f63f95beee96a5c699eb9a10b69449dd5865176a7f460c3f50f9cb1a32c3b01"
+
+[[receipts]]
+court_id = "N11"
+receipt_id = "cr-N11-6bb6edcad671c7a7"
+verdict = "Pass"
+digest = "6bb6edcad671c7a759f7b7880aa1d7035d0669009ff9473ee983fb28ce4493bf"
+
+[[receipts]]
+court_id = "N12"
+receipt_id = "cr-N12-e2c9e684358b33fa"
+verdict = "Pass"
+digest = "e2c9e684358b33fa95d6827bbc2389296a24b5dba2ee01c310e81fcf49cbb4e9"
+
+[[receipts]]
+court_id = "N13"
+receipt_id = "cr-N13-fb70eda81a53e47a"
+verdict = "Pass"
+digest = "fb70eda81a53e47afff4c7b356b492c7b033661eebec66cfb167dfce1c644a73"
+
+[[receipts]]
+court_id = "N14"
+receipt_id = "cr-N14-f52275f31fc1a52c"
+verdict = "Pass"
+digest = "f52275f31fc1a52ca24189380a1bf1324a38d30cc54536310bfe4d7234615602"
+
+[[receipts]]
+court_id = "N15"
+receipt_id = "cr-N15-4e3e70cefb77f17a"
+verdict = "Pass"
+digest = "4e3e70cefb77f17a9c7b7b798fdbc8e17c793e16f7a106929ea333c571d5b7f2"
+
+[[receipts]]
+court_id = "N16"
+receipt_id = "cr-N16-b3a05063e4cce9f5"
+verdict = "Pass"
+digest = "b3a05063e4cce9f55e84545f4cf1cc705a0ba351e7472eb4552987ba0e0ec780"
+
+[[receipts]]
+court_id = "N17"
+receipt_id = "cr-N17-d7a1130b129b7857"
+verdict = "Fail"
+digest = "d7a1130b129b785718ef74ecc6ca487b6b953c0305720ee854a06eae477d968f"
+
+[[receipts]]
+court_id = "N18"
+receipt_id = "cr-N18-0a021f725a67700d"
+verdict = "Pass"
+digest = "0a021f725a67700d0c7b1d8a102da2dff0346719148a3f0778529b85cfdebb43"
+
+[[receipts]]
+court_id = "N19"
+receipt_id = "cr-N19-b449eaf4cd4c643d"
+verdict = "Refused"
+digest = "b449eaf4cd4c643d6793bf13f623ecd6851f3c55f779200d142a37479a2335c2"
+
+[[receipts]]
+court_id = "N20"
+receipt_id = "cr-N20-5de585545c612ed9"
+verdict = "Fail"
+digest = "5de585545c612ed9fb1d3dfea6d9317b14d664416cf7b30d7973419ce43da2ee"

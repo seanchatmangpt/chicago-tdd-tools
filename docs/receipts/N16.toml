@@ -1,0 +1,38 @@
+receipt_id = "cr-N16-b3a05063e4cce9f5"
+court_id = "N16"
+pillar = "Dossier"
+name = "N16 stack_bound"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "b3a05063e4cce9f55e84545f4cf1cc705a0ba351e7472eb4552987ba0e0ec780"
+timestamp_ms = 0
+
+[[metrics]]
+name = "fns_audited"
+kind = "u64"
+value_u64 = 11
+
+[[metrics]]
+name = "call_edges"
+kind = "u64"
+value_u64 = 19
+
+[[metrics]]
+name = "recursion_cycles"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "heap_token_violations"
+kind = "u64"
+value_u64 = 0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "stack bound for the PN64 hot path: zero recursion (call-graph cycle detection) and zero heap allocation on state paths, with a measured minimum surviving thread stack"
+delivered_evidence = "iterative DFS cycle detection + heap-token audit over the compile-time-embedded source, plus injected-`Vec::` mutant positive control"
+is_full_spec_scale = false
+bound = 'measured legs (32 KiB workload, child-process stack ladder 32768 -> 4096) are #[ignore = "nato-tier3"] and NOT in this adapter run; pillar mapped to Dossier per the N04 precedent (no dedicated pillar variant); no total-frame-bytes claim'

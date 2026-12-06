@@ -1,7 +1,9 @@
 //! `McpSession<S>` — phantom-type lifecycle state machine.
 //!
-//! Illegal MCP message orderings (e.g. calling `tools_list` before `initialize`)
-//! are compile errors, not runtime panics.
+//! Illegal session orderings (e.g. calling `tools_list` before `initialize()`)
+//! are compile errors, not runtime panics. Note: the wire-level MCP handshake is
+//! done by the connection constructor; `initialize()` is the typestate transition
+//! plus a `tools/list` liveness probe.
 //!
 //! # States
 //!
@@ -17,7 +19,8 @@ use crate::error::McpTestError;
 use crate::harness::server::McpServerHarness;
 use crate::transport::pipe::McpPipe;
 
-/// Marker: the session has not yet performed the MCP `initialize` handshake.
+/// Marker: the session has not yet passed its liveness probe (the wire-level MCP
+/// `initialize` handshake already ran when the connection was established).
 pub struct Uninitialized;
 /// Marker: the session is initialized and ready for tool calls.
 pub struct Ready;
@@ -101,6 +104,12 @@ impl McpSession<Uninitialized> {
     }
 
     /// Probe the server to confirm it is alive, then transition to [`Ready`].
+    ///
+    /// The MCP `initialize` handshake has already happened when the underlying
+    /// connection was established (`McpServerHarnessBuilder::spawn` /
+    /// `McpPipe::new_in_process` via rmcp `serve_client`). This method does NOT
+    /// send `initialize`; it issues a `tools/list` liveness probe and moves the
+    /// typestate to `Ready`.
     ///
     /// # Errors
     ///

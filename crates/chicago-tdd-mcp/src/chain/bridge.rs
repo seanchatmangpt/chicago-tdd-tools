@@ -117,6 +117,8 @@ impl ServerHandler for McpAgentBridge {
         _ctx: RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         let name = request.name.as_ref().to_string();
+        // Missing `arguments` is forwarded downstream as `Value::Null` (distinct from `{}`);
+        // intentional so the downstream sees exactly what the caller sent.
         let args = request
             .arguments
             .as_ref()

@@ -1,6 +1,6 @@
 [package]
 name = "chicago-tdd-tools"
-version = "26.10.12"
+version = "26.11.30"
 edition = "2021"
 authors = ["KNHK Team"]
 license = "MIT"
@@ -156,7 +156,7 @@ trycmd = { version = "^1.2", optional = true }
 
 
 # Procedural macros (internal)
-chicago-tdd-tools-proc-macros = { version = "26.11.17", path = "proc_macros" }
+chicago-tdd-tools-proc-macros = { version = "26.11.30", path = "proc_macros" }
 
 # OTEL types are now internal (otel_types.rs, weaver_types.rs)
 # No external dependency on knhk-otel needed
@@ -221,6 +221,9 @@ conformance = []
 ocel-ingest = ["ocel-generation"]
 ocel-ingest-json = ["ocel-ingest"]
 ocel-ingest-xml = ["ocel-ingest"]
+# RESERVED NO-OP: the bcinr-powl dependency is commented out and the bridge in
+# src/conformance/bcinr.rs is compiled out (`#[cfg(any())]`); README.md documents
+# this feature as "unwired by design", so it is kept.
 # Optional normative POWL 2.0 bridge (bcinr-powl; NOT wired by default).
 # Declared as `["conformance"]` so `#[cfg(feature = "powl-bcinr")]` sites
 # (conformance/validate.rs only) pass the unexpected_cfgs check;
@@ -232,6 +235,8 @@ ledger = ["dep:blake3", "receipt-validation"]
 nato = ["ledger", "conformance", "dep:ml-dsa", "dep:zeroize", "dep:getrandom"]
 # Umbrella: full defense-assurance surface.
 all-assurance = ["conformance", "ledger", "nato"]
+# Sovereign Rig Compiler (ctdd-rig): telemetry/cartography/digital-twin/adversarial dossier compiler.
+rig-compiler = ["all-assurance", "dep:tempfile", "dep:wasm4pm-compat"]
 # Hermetic WASM guest surface (temprun embed; PRD §1-4): zero-import ABI over
 # the conformance kernel + guest-side receipt production (host seals).
 # NOTE: src/conformance/guest_telemetry.rs requires BOTH wasm-guest AND
@@ -360,12 +365,17 @@ name = "ctdd_combinatorial_plan"
 path = "src/bin/ctdd_combinatorial_plan.rs"
 required-features = ["combinatorial-plan-cli"]
 
-# JSON-in/JSON-out court-runner CLI over the NATO court registry; gated on
-# the nato feature so bare `cargo build` skips it.
+# Court-runner CLI over the NATO court registry (canonical-TOML output, zero
+# JSON serialization); gated on the nato feature so bare `cargo build` skips it.
 [[bin]]
 name = "run_court"
 path = "src/bin/run_court.rs"
 required-features = ["nato"]
+
+[[bin]]
+name = "ctdd_rig_compile"
+path = "src/bin/ctdd_rig_compile.rs"
+required-features = ["rig-compiler"]
 
 # Maximized linting configuration (Rust 1.78+)
 # **Poka-Yoke Design**: Warnings are treated as errors to prevent defects at compile time.

@@ -1,0 +1,38 @@
+receipt_id = "cr-N18-0a021f725a67700d"
+court_id = "N18"
+pillar = "Security"
+name = "N18 entropy_starvation"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "0a021f725a67700d0c7b1d8a102da2dff0346719148a3f0778529b85cfdebb43"
+timestamp_ms = 0
+
+[[metrics]]
+name = "injected_refusals"
+kind = "u64"
+value_u64 = 1000
+
+[[metrics]]
+name = "injected_trials"
+kind = "u64"
+value_u64 = 1000
+
+[[metrics]]
+name = "off_contract_refusals"
+kind = "u64"
+value_u64 = 9
+
+[[metrics]]
+name = "on_contract_accepted"
+kind = "bool"
+value_bool = true
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "entropy-starvation refusal behavior at the ledger signer's entropy seam: off-contract seeds refuse typed with opaque, cause-keyed digests in a fixed diagnostic vocabulary; the healthy branch runs 1,000 live trials against the real signer"
+delivered_evidence = "1,000 injected-failure trials + seam length-contract census + digest reproducibility/distinctness positive control"
+is_full_spec_scale = false
+bound = "failure branch exercised through a byte-exact replica of the length check, not the (non-parameterizable) true seam — work order NATO-ENTROPY-SEAM-01; pillar mapped to Security per plan (no dedicated pillar variant); OS entropy quality NOT proven"

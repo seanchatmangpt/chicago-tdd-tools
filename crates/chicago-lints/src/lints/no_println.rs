@@ -6,10 +6,11 @@
 //! Fires only outside `#[cfg(test)]` modules.
 
 use clippy_utils::diagnostics::span_lint_and_help;
-use rustc_ast::{Item, ItemKind, MacCall};
+use rustc_ast::{Item, MacCall};
 use rustc_lint::{EarlyContext, EarlyLintPass};
 use rustc_session::{declare_lint, impl_lint_pass};
-use rustc_span::Symbol;
+
+use super::cfg_test::is_cfg_test_mod;
 
 declare_lint! {
     /// Detects `println!`, `eprintln!`, `print!`, `eprint!`, or `dbg!` in production code.
@@ -43,10 +44,10 @@ declare_lint! {
 
 const PRINT_MACROS: &[(&str, &str)] = &[
     ("println", "`alert_info!`"),
-    ("print",   "`alert_info!`"),
-    ("eprintln","`alert_warning!`"),
-    ("eprint",  "`alert_warning!`"),
-    ("dbg",     "`alert_debug!`"),
+    ("print", "`alert_info!`"),
+    ("eprintln", "`alert_warning!`"),
+    ("eprint", "`alert_warning!`"),
+    ("dbg", "`alert_debug!`"),
 ];
 
 /// Track cfg(test) depth with a counter so nested test mods are handled correctly.
@@ -56,18 +57,6 @@ pub struct NoPrintln {
 }
 
 impl_lint_pass!(NoPrintln => [NO_PRINTLN_IN_PRODUCTION]);
-
-fn is_cfg_test_mod(item: &Item) -> bool {
-    if !matches!(item.kind, ItemKind::Mod(..)) {
-        return false;
-    }
-    item.attrs.iter().any(|attr| {
-        attr.has_name(Symbol::intern("cfg"))
-            && attr
-                .meta_item_list()
-                .is_some_and(|list| list.iter().any(|mi| mi.has_name(Symbol::intern("test"))))
-    })
-}
 
 impl EarlyLintPass for NoPrintln {
     fn check_item(&mut self, _cx: &EarlyContext<'_>, item: &Item) {

@@ -1,6 +1,6 @@
 [pack]
 name    = "chicago-tdd-tools"
-version = "26.10.12"
+version = "26.11.30"
 
 [pack.outputs]
 templates = "pack/templates"

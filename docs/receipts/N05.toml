@@ -1,0 +1,43 @@
+receipt_id = "cr-N05-f745039dedc86c41"
+court_id = "N05"
+pillar = "Timing"
+name = "N05 dudect_timing"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "f745039dedc86c411d26482bcbf30ac1b872464a5c7e1e1a4584aa1aed7cf139"
+timestamp_ms = 0
+
+[[metrics]]
+name = "final_t"
+kind = "f64"
+value_f64 = 1.1367665793380877
+
+[[metrics]]
+name = "attempts"
+kind = "u64"
+value_u64 = 1
+
+[[metrics]]
+name = "min_raw_sample_ns"
+kind = "f64"
+value_f64 = 4250.0
+
+[[metrics]]
+name = "min_batch_span_ns"
+kind = "f64"
+value_f64 = 886667.0
+
+[[metrics]]
+name = "resolution_ns"
+kind = "f64"
+value_f64 = 41.0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "full spec-class dudect measurement (100 x 2_000 x 1_024 = 204.8M transitions per class) proving |t| < 4.5 for the branchless kernel"
+delivered_evidence = "smoke-scale dudect court over `step_branchless` (>= 100k transitions per class) with 20x-resolution burst-soundness floors and idle-rerun (up to 4 attempts) noise defense"
+is_full_spec_scale = false
+bound = "smoke calibration only; the 204.8M-transition/class full-scale court is behind the nato-tier3 `#[ignore]`d test"

@@ -1,0 +1,43 @@
+receipt_id = "cr-N03-1c69d13580d663d9"
+court_id = "N03"
+pillar = "Security"
+name = "N03 bell_lapadula"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "1c69d13580d663d92975fd9dc295b4cf7489a6b5b5f6762d761336791600b623"
+timestamp_ms = 0
+
+[[metrics]]
+name = "pairs"
+kind = "u64"
+value_u64 = 1638400
+
+[[metrics]]
+name = "enabled_firings"
+kind = "u64"
+value_u64 = 819200
+
+[[metrics]]
+name = "write_down_violations"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "read_up_violations"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "tranquility_violations"
+kind = "u64"
+value_u64 = 0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "exhaustive BLP no-write-down / no-read-up / strong-tranquility over the full ronr+dao transition tables and the FULL 16-bit marking space"
+delivered_evidence = "25 transitions x 65,536 markings exhaustive firing census (1,638,400 checks), exhaustive read-containment census, dual full-marking tranquility snapshots"
+is_full_spec_scale = true
+bound = ""

@@ -10,3 +10,44 @@ otel-weaver-pack = { path = "../praxis/packs/otel-weaver-pack" }
 
 [templates]
 dir = "templates"
+
+# ---------------------------------------------------------------------------
+# NOT-YET-WIRED: operator registry generation
+#
+# No generation rule exists, so `ggen sync` produces nothing from this config.
+# The missing wiring (do NOT add until the ontology models the full registry):
+#   template : templates/operator_registry.rs.tera  (frontmatter carries to:/sparql:)
+#   query    : SELECT ?name ?pattern_id ?hook_id ?max_latency_ns over op:YAWL_*
+#              individuals, ORDER BY ?pattern_id (aliases documented in the template)
+#   output   : a NEW path (e.g. src/operator_registry_generated.rs). It must NOT be
+#              src/operator_registry.rs: that file is hand-styled, holds more operators
+#              than the 14 modelled in ontology/chatman-equation.ttl, and a rule
+#              targeting it would overwrite it with a subset.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# NOT-YET-ENABLED (commented out): public-shape-typestates
+#
+# ontology/public/{20-birds,30-graphlaw,25-manifest-admission}.ttl
+#   -> queries/public_shapes.rq (SELECT sh:NodeShape + sh:property, ORDER BY ?shape ?order)
+#   -> templates/public_shape_typestate.rs.tera
+#   -> src/rig_compiler/public_shapes.rs (no such file existed at authoring; if one
+#      appears, retarget the template `to:` to src/rig_compiler/public_shapes_ttl.rs).
+# One no_std module per NodeShape: struct + try_new (minCount / inclusive min,max,
+# f64 is_finite) returning a typed Error enum; no unwrap/expect/panic.
+# Disabled because shape IRIs are `ni:` placeholders until stamped.
+# NOTE: ggen 26.11.5 refuses [[generation.rules]] (FM-CONFIG-101) in favour of
+# template frontmatter (to:/force:/sparql:), which this template already carries;
+# the block below is documentation of intent, not live config.
+#
+# [[generation.rules]]
+# name = "public-shape-typestates"
+# query = { file = "queries/public_shapes.rq" }
+# template = { file = "templates/public_shape_typestate.rs.tera" }
+# output_file = "src/rig_compiler/public_shapes.rs"
+# skip_empty = true
+# mode = "Overwrite"
+#
+# To run once stamped (add the ontology/public/*.ttl imports to [ontology] first):
+#   ggen sync run --skip-ea-admission
+# ---------------------------------------------------------------------------

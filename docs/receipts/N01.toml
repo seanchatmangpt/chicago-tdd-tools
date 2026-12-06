@@ -1,0 +1,43 @@
+receipt_id = "cr-N01-0e46fc96736fee87"
+court_id = "N01"
+pillar = "Security"
+name = "N01 mils_separation"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "0e46fc96736fee8763a1b5b04936c1790ecd1198efcc2fc9866fa2f2bbf9fb7f"
+timestamp_ms = 0
+
+[[metrics]]
+name = "cells"
+kind = "u64"
+value_u64 = 6291456
+
+[[metrics]]
+name = "armed_b_audits"
+kind = "u64"
+value_u64 = 12582912
+
+[[metrics]]
+name = "interference_violations"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "coupling_pin_violations"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "default_b_combos"
+kind = "u64"
+value_u64 = 2
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "full 2^64 SMT non-interference (Kani/Z3) over the dual-word advance law"
+delivered_evidence = "exhaustive 16-bit small-domain sweep over ALL 2^16 markings x 16 transitions x 3 regimes x 2 ticks with LCG-sampled armed-B payloads, enumerated+pinned coupling surface, and mutant positive control"
+is_full_spec_scale = false
+bound = "Kani/Z3 2^64 proof out of scope in-repo (feasibility ledger); armed-B payload combinations tiered 8 -> 2 in the default run, strata-exact 8-combo sweep and 10^7 dual-tenant LCG sweep behind nato-tier3 ignore"

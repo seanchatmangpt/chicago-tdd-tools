@@ -1,0 +1,275 @@
+---
+to: src/ledger/ctrt_layout.rs
+force: true
+sparql:
+  ctrt_fields: |
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+    PREFIX sh:   <http://www.w3.org/ns/shacl#>
+    SELECT ?order ?offset ?width ?datatype ?name
+    WHERE {
+      ?shape sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ctrt-record> ;
+             sh:property ?p .
+      ?p sh:order ?order ;
+         sh:path ?path ;
+         sh:datatype ?dt ;
+         rdfs:comment ?c .
+      BIND(xsd:integer(REPLACE(STR(?c), "^offset=([0-9]+) width=([0-9]+).*$", "$1")) AS ?offset)
+      BIND(xsd:integer(REPLACE(STR(?c), "^offset=([0-9]+) width=([0-9]+).*$", "$2")) AS ?width)
+      BIND(STRAFTER(STR(?dt), "#") AS ?datatype)
+      BIND(STRAFTER(STR(?path), "PLACEHOLDER-wire-path-") AS ?name)
+    }
+    ORDER BY ?order
+  ocel_fields: |
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+    PREFIX sh:   <http://www.w3.org/ns/shacl#>
+    SELECT ?order ?bitoffset ?bitwidth ?datatype ?name
+    WHERE {
+      ?shape sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ocel64-word> ;
+             sh:property ?p .
+      ?p sh:order ?order ;
+         sh:path ?path ;
+         sh:datatype ?dt ;
+         rdfs:comment ?c .
+      BIND(xsd:integer(STRBEFORE(STRAFTER(STR(?c), "bit-offset="), " ")) AS ?bitoffset)
+      BIND(xsd:integer(STRBEFORE(STRAFTER(STR(?c), "bit-width="), " ")) AS ?bitwidth)
+      BIND(STRAFTER(STR(?dt), "#") AS ?datatype)
+      BIND(STRAFTER(STR(?path), "PLACEHOLDER-wire-path-") AS ?name)
+    }
+    ORDER BY ?order
+---
+{#-
+  NOT-YET-WIRED: no ggen.toml rule references this template (another lane owns wiring).
+  Intended output path: src/ledger/ctrt_layout.rs
+  Required SPARQL aliases (Rule B: each frontmatter key is a top-level Tera array):
+    ctrt_fields: ?order ?offset ?width ?datatype ?name   ORDER BY ?order
+    ocel_fields: ?order ?bitoffset ?bitwidth ?datatype ?name   ORDER BY ?order
+  ?name is the slug after "PLACEHOLDER-wire-path-" (the shapes have no rdfs:label/sh:name);
+  Tera upper-cases it and maps "-" to "_".
+  ?datatype is the xsd local name: hexBinary | unsignedByte | unsignedShort | unsignedLong.
+-#}
+//! CTRT / OCEL64 wire layout constants and typed accessors.
+//!
+//! Projected from `ontology/public/60-wire.ttl` by ggen. Do not hand-edit.
+//! `no_std`-clean: only `core` is used. No unwrap / expect / panic on any runtime path;
+//! the `const _: () = assert!(..)` items are compile-time proofs only.
+
+/// Total length of the chained CTRT record in bytes.
+pub const CTRT_LEN: usize = 352;
+
+/// Typed layout error. Never panics; every accessor returns this on a bad range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CtrtLayoutError {
+    /// The requested `[offset, offset + len)` range is outside the buffer.
+    OutOfBounds { offset: usize, len: usize, buf_len: usize },
+    /// A fixed-range slice could not be converted to a fixed-size array.
+    ConversionFailed { offset: usize, len: usize },
+    /// The value does not fit in the field's bit width.
+    ValueOutOfRange { bit_width: u32 },
+}
+
+// ---- CTRT byte-field constants (ORDER BY sh:order)
+{% for row in ctrt_fields %}
+/// order {{ row.order }}: {{ row.name }} ({{ row.datatype }}), bytes [{{ row.offset }}..{{ row.offset + row.width }}).
+pub const {{ row.name | upper | replace(from="-", to="_") }}_OFFSET: usize = {{ row.offset }};
+/// order {{ row.order }}: {{ row.name }} width in bytes.
+pub const {{ row.name | upper | replace(from="-", to="_") }}_LEN: usize = {{ row.width }};
+{% endfor %}
+
+/// Number of CTRT fields.
+pub const CTRT_FIELD_COUNT: usize = {{ ctrt_fields | length }};
+
+/// Field offsets in `sh:order` order.
+pub const CTRT_OFFSETS: [usize; {{ ctrt_fields | length }}] = [
+{%- for row in ctrt_fields %}
+    {{ row.name | upper | replace(from="-", to="_") }}_OFFSET,
+{%- endfor %}
+];
+
+/// Field widths in `sh:order` order.
+pub const CTRT_LENS: [usize; {{ ctrt_fields | length }}] = [
+{%- for row in ctrt_fields %}
+    {{ row.name | upper | replace(from="-", to="_") }}_LEN,
+{%- endfor %}
+];
+
+/// True when field `i` starts exactly where field `i - 1` ends, starting at 0.
+const fn contiguous(offsets: &[usize], lens: &[usize]) -> bool {
+    let mut i = 0;
+    let mut cursor = 0;
+    while i < offsets.len() {
+        if offsets[i] != cursor {
+            return false;
+        }
+        cursor += lens[i];
+        i += 1;
+    }
+    true
+}
+
+/// Sum of all widths.
+const fn total(lens: &[usize]) -> usize {
+    let mut i = 0;
+    let mut sum = 0;
+    while i < lens.len() {
+        sum += lens[i];
+        i += 1;
+    }
+    sum
+}
+
+const _: () = assert!(contiguous(&CTRT_OFFSETS, &CTRT_LENS), "CTRT offsets must be contiguous");
+const _: () = assert!(total(&CTRT_LENS) == CTRT_LEN, "CTRT widths must sum to CTRT_LEN (352)");
+
+// ---- Fixed-range helpers (no panic paths)
+
+/// Reads `N` bytes at `offset` as a fixed array.
+fn array_at<const N: usize>(rec: &[u8], offset: usize) -> Result<[u8; N], CtrtLayoutError> {
+    let end = offset
+        .checked_add(N)
+        .ok_or(CtrtLayoutError::OutOfBounds { offset, len: N, buf_len: rec.len() })?;
+    let chunk = rec
+        .get(offset..end)
+        .ok_or(CtrtLayoutError::OutOfBounds { offset, len: N, buf_len: rec.len() })?;
+    chunk.try_into().map_err(|_| CtrtLayoutError::ConversionFailed { offset, len: N })
+}
+
+/// Writes `bytes` at `offset`.
+fn put_at(rec: &mut [u8], offset: usize, bytes: &[u8]) -> Result<(), CtrtLayoutError> {
+    let buf_len = rec.len();
+    let len = bytes.len();
+    let end = offset.checked_add(len).ok_or(CtrtLayoutError::OutOfBounds { offset, len, buf_len })?;
+    let dst = rec.get_mut(offset..end).ok_or(CtrtLayoutError::OutOfBounds { offset, len, buf_len })?;
+    for (d, s) in dst.iter_mut().zip(bytes.iter()) {
+        *d = *s;
+    }
+    Ok(())
+}
+
+// ---- Typed CTRT accessors (little-endian integers, raw byte arrays)
+{% for row in ctrt_fields %}
+{%- set fname = row.name | lower | replace(from="-", to="_") %}
+{%- set cname = row.name | upper | replace(from="-", to="_") %}
+{% if row.datatype == "unsignedLong" %}
+/// Decodes `{{ row.name }}` (u64 LE).
+pub fn decode_{{ fname }}(rec: &[u8]) -> Result<u64, CtrtLayoutError> {
+    let a: [u8; {{ cname }}_LEN] = array_at(rec, {{ cname }}_OFFSET)?;
+    Ok(u64::from_le_bytes(a))
+}
+
+/// Encodes `{{ row.name }}` (u64 LE).
+pub fn encode_{{ fname }}(rec: &mut [u8], v: u64) -> Result<(), CtrtLayoutError> {
+    put_at(rec, {{ cname }}_OFFSET, &v.to_le_bytes())
+}
+{% elif row.datatype == "unsignedShort" %}
+/// Decodes `{{ row.name }}` (u16 LE).
+pub fn decode_{{ fname }}(rec: &[u8]) -> Result<u16, CtrtLayoutError> {
+    let a: [u8; {{ cname }}_LEN] = array_at(rec, {{ cname }}_OFFSET)?;
+    Ok(u16::from_le_bytes(a))
+}
+
+/// Encodes `{{ row.name }}` (u16 LE).
+pub fn encode_{{ fname }}(rec: &mut [u8], v: u16) -> Result<(), CtrtLayoutError> {
+    put_at(rec, {{ cname }}_OFFSET, &v.to_le_bytes())
+}
+{% elif row.datatype == "unsignedByte" %}
+/// Decodes `{{ row.name }}` (u8).
+pub fn decode_{{ fname }}(rec: &[u8]) -> Result<u8, CtrtLayoutError> {
+    let a: [u8; {{ cname }}_LEN] = array_at(rec, {{ cname }}_OFFSET)?;
+    Ok(u8::from_le_bytes(a))
+}
+
+/// Encodes `{{ row.name }}` (u8).
+pub fn encode_{{ fname }}(rec: &mut [u8], v: u8) -> Result<(), CtrtLayoutError> {
+    put_at(rec, {{ cname }}_OFFSET, &v.to_le_bytes())
+}
+{% else %}
+/// Decodes `{{ row.name }}` ({{ row.width }} raw bytes).
+pub fn decode_{{ fname }}(rec: &[u8]) -> Result<[u8; {{ cname }}_LEN], CtrtLayoutError> {
+    array_at(rec, {{ cname }}_OFFSET)
+}
+
+/// Encodes `{{ row.name }}` ({{ row.width }} raw bytes).
+pub fn encode_{{ fname }}(rec: &mut [u8], v: &[u8; {{ cname }}_LEN]) -> Result<(), CtrtLayoutError> {
+    put_at(rec, {{ cname }}_OFFSET, v)
+}
+{% endif %}
+{%- endfor %}
+
+// ---- OCEL64 bit fields (offsets and widths in BITS, little-endian word bit numbering)
+{% for row in ocel_fields %}
+/// order {{ row.order }}: {{ row.name }} ({{ row.datatype }}), bits [{{ row.bitoffset }}..{{ row.bitoffset + row.bitwidth }}).
+pub const OCEL64_{{ row.name | upper | replace(from="-", to="_") }}_BIT_OFFSET: u32 = {{ row.bitoffset }};
+/// order {{ row.order }}: {{ row.name }} width in bits.
+pub const OCEL64_{{ row.name | upper | replace(from="-", to="_") }}_BIT_WIDTH: u32 = {{ row.bitwidth }};
+{% endfor %}
+
+/// Width of the OCEL64 word in bits.
+pub const OCEL64_BITS: u32 = 64;
+
+/// OCEL64 bit offsets in `sh:order` order.
+pub const OCEL64_BIT_OFFSETS: [u32; {{ ocel_fields | length }}] = [
+{%- for row in ocel_fields %}
+    OCEL64_{{ row.name | upper | replace(from="-", to="_") }}_BIT_OFFSET,
+{%- endfor %}
+];
+
+/// OCEL64 bit widths in `sh:order` order.
+pub const OCEL64_BIT_WIDTHS: [u32; {{ ocel_fields | length }}] = [
+{%- for row in ocel_fields %}
+    OCEL64_{{ row.name | upper | replace(from="-", to="_") }}_BIT_WIDTH,
+{%- endfor %}
+];
+
+const fn bits_contiguous(offsets: &[u32], widths: &[u32]) -> bool {
+    let mut i = 0;
+    let mut cursor = 0;
+    while i < offsets.len() {
+        if offsets[i] != cursor {
+            return false;
+        }
+        cursor += widths[i];
+        i += 1;
+    }
+    true
+}
+
+const fn bits_total(widths: &[u32]) -> u32 {
+    let mut i = 0;
+    let mut sum = 0;
+    while i < widths.len() {
+        sum += widths[i];
+        i += 1;
+    }
+    sum
+}
+
+const _: () = assert!(bits_contiguous(&OCEL64_BIT_OFFSETS, &OCEL64_BIT_WIDTHS), "OCEL64 bit fields must be contiguous");
+const _: () = assert!(bits_total(&OCEL64_BIT_WIDTHS) == OCEL64_BITS, "OCEL64 widths must sum to 64");
+
+/// Mask of `width` low bits (`width` is at most 64 by the const assertions above).
+const fn low_mask(width: u32) -> u64 {
+    if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    }
+}
+{% for row in ocel_fields %}
+{%- set fname = row.name | lower | replace(from="-", to="_") %}
+{%- set cname = row.name | upper | replace(from="-", to="_") %}
+/// Extracts OCEL64 field `{{ row.name }}` from `word`.
+pub const fn ocel64_{{ fname }}(word: u64) -> u64 {
+    (word >> OCEL64_{{ cname }}_BIT_OFFSET) & low_mask(OCEL64_{{ cname }}_BIT_WIDTH)
+}
+
+/// Returns `word` with OCEL64 field `{{ row.name }}` replaced by `v`; refuses a value wider than the field.
+pub const fn with_ocel64_{{ fname }}(word: u64, v: u64) -> Result<u64, CtrtLayoutError> {
+    let mask = low_mask(OCEL64_{{ cname }}_BIT_WIDTH);
+    if v & !mask != 0 {
+        return Err(CtrtLayoutError::ValueOutOfRange { bit_width: OCEL64_{{ cname }}_BIT_WIDTH });
+    }
+    Ok((word & !(mask << OCEL64_{{ cname }}_BIT_OFFSET)) | (v << OCEL64_{{ cname }}_BIT_OFFSET))
+}
+{% endfor %}

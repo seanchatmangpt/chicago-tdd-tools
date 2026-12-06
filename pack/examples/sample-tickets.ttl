@@ -1,0 +1,21 @@
+@prefix ctt: <https://chicago-tdd-tools.dev/ontology#> .
+@prefix ex:  <https://chicago-tdd-tools.dev/example#> .
+
+ex:criterion-CTT-101-empty-cart a ctt:AcceptanceCriterion ;
+    ctt:ticketId     "CTT-101" ;
+    ctt:ticketPath   "docs/tickets/CTT-101.md" ;
+    ctt:targetFn     "cart_total" ;
+    ctt:targetModule "shop::cart" ;
+    ctt:scenarioSlug "empty_cart_totals_zero" ;
+    ctt:given        "an empty cart" ;
+    ctt:when         "the total is computed" ;
+    ctt:then         "the total is zero" .
+
+ex:stub-CTT-102-parse-sku a ctt:ScaffoldStub ;
+    ctt:ticketId     "CTT-102" ;
+    ctt:ticketPath   "docs/tickets/CTT-102.md" ;
+    ctt:fnName       "parse_sku" ;
+    ctt:fnSignature  "fn parse_sku(raw: &str) -> Result<Sku, SkuError>" ;
+    ctt:testPath     "tests/ctt_102_parse_sku.rs" ;
+    ctt:modulePath   "shop::sku" ;
+    ctt:status       "CANDIDATE" .

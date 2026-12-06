@@ -1,0 +1,48 @@
+receipt_id = "cr-N02-9a98442284e79fc5"
+court_id = "N02"
+pillar = "Proof"
+name = "N02 coordinate_orthogonality"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "9a98442284e79fc507a515b8ecac51a10f78aaa5499d5cc818203a29cc5ae0d7"
+timestamp_ms = 0
+
+[[metrics]]
+name = "pack_cells"
+kind = "u64"
+value_u64 = 69
+
+[[metrics]]
+name = "fire_cells"
+kind = "u64"
+value_u64 = 69
+
+[[metrics]]
+name = "commit_cells"
+kind = "u64"
+value_u64 = 69
+
+[[metrics]]
+name = "sentinel_cells"
+kind = "u64"
+value_u64 = 23
+
+[[metrics]]
+name = "chain_hops"
+kind = "u64"
+value_u64 = 4096
+
+[[metrics]]
+name = "bit_spills"
+kind = "u64"
+value_u64 = 0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "fully exhaustive boundary-value bit-spill census over every PN64 field path"
+delivered_evidence = "exhaustive census over pack / fire / step_branchless x all 5 dimensions x all boundary values x 3 canary baselines, plus bit-level sentinel diff and a 256-hop fire chain per boundary combination"
+is_full_spec_scale = true
+bound = ""

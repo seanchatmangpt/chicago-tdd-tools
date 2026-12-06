@@ -9,10 +9,12 @@
 //! test attribute).
 
 use clippy_utils::diagnostics::span_lint_and_help;
-use rustc_ast::{AttrStyle, Item, ItemKind, MacCall};
+use rustc_ast::{AttrStyle, Item, MacCall};
 use rustc_lint::{EarlyContext, EarlyLintPass};
 use rustc_session::{declare_lint, impl_lint_pass};
 use rustc_span::Symbol;
+
+use super::cfg_test::is_cfg_test_mod;
 
 declare_lint! {
     /// Detects `assert!`, `assert_eq!`, or `assert_ne!` calls in test code that
@@ -66,42 +68,27 @@ fn has_test_attr(item: &Item) -> bool {
     })
 }
 
-fn is_cfg_test_mod(item: &Item) -> bool {
-    if !matches!(item.kind, ItemKind::Mod(..)) {
-        return false;
-    }
-    item.attrs.iter().any(|attr| {
-        attr.has_name(Symbol::intern("cfg"))
-            && attr
-                .meta_item_list()
-                .is_some_and(|list| list.iter().any(|mi| mi.has_name(Symbol::intern("test"))))
-    })
-}
-
-/// Count the number of top-level arguments in a macro call by counting top-level commas.
+/// Count top-level non-empty arguments; a trailing comma adds no argument.
 fn count_macro_args(mac: &MacCall) -> usize {
     use rustc_ast::token::TokenKind;
     use rustc_ast::tokenstream::TokenTree;
 
-    let mut args = 1usize;
-    let mut any = false;
+    let mut args = 0usize;
+    let mut segment_nonempty = false;
 
     for tree in mac.args.tokens.iter() {
         match tree {
-            TokenTree::Token(tok, _) => {
-                if tok.kind == TokenKind::Comma {
+            TokenTree::Token(tok, _) if tok.kind == TokenKind::Comma => {
+                if segment_nonempty {
                     args += 1;
-                } else {
-                    any = true;
+                    segment_nonempty = false;
                 }
             }
-            TokenTree::Delimited(..) => {
-                any = true;
-            }
+            _ => segment_nonempty = true,
         }
     }
 
-    if !any { 0 } else { args }
+    args + usize::from(segment_nonempty)
 }
 
 impl EarlyLintPass for AssertWithoutMessage {
@@ -132,7 +119,9 @@ impl EarlyLintPass for AssertWithoutMessage {
             .map(|s| s.ident.name.as_str().to_owned())
             .unwrap_or_default();
 
-        if !ASSERT_MACROS.iter().any(|m| *m == name.as_str()) {
+        // `debug_assert*` is checked exactly like `assert*`.
+        let base = name.strip_prefix("debug_").unwrap_or(name.as_str()).to_owned();
+        if !ASSERT_MACROS.iter().any(|m| *m == base.as_str()) {
             return;
         }
 
@@ -140,7 +129,7 @@ impl EarlyLintPass for AssertWithoutMessage {
         //   assert!(cond)          → 1 arg  (needs msg → 2)
         //   assert_eq!(a, b)       → 2 args (needs msg → 3)
         //   assert_ne!(a, b)       → 2 args (needs msg → 3)
-        let min_with_msg = if name == "assert" { 2 } else { 3 };
+        let min_with_msg = if base == "assert" { 2 } else { 3 };
         let actual = count_macro_args(mac);
 
         if actual < min_with_msg {
@@ -152,7 +141,7 @@ impl EarlyLintPass for AssertWithoutMessage {
                 None,
                 format!(
                     "add a message: `{name}!({}, \"description of the invariant\")`",
-                    if name == "assert" { "cond" } else { "left, right" }
+                    if base == "assert" { "cond" } else { "left, right" }
                 ),
             );
         }

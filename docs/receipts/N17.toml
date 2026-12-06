@@ -1,0 +1,38 @@
+receipt_id = "cr-N17-d7a1130b129b7857"
+court_id = "N17"
+pillar = "Security"
+name = "N17 pipeline_kat"
+subject_sha = "emit-dossier-v261130"
+verdict = "Fail"
+digest = "d7a1130b129b785718ef74ecc6ca487b6b953c0305720ee854a06eae477d968f"
+timestamp_ms = 0
+
+[[metrics]]
+name = "determinism_runs"
+kind = "u64"
+value_u64 = 3
+
+[[metrics]]
+name = "sampled_flips"
+kind = "u64"
+value_u64 = 128
+
+[[metrics]]
+name = "sig_len"
+kind = "u64"
+value_u64 = 3309
+
+[[metrics]]
+name = "pk_len"
+kind = "u64"
+value_u64 = 1952
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "official NIST ACVP ML-DSA-65 known-answer conformance (ACVP-JSON prompt/expectedResult corpus from usnistgov/ACVP-Server)"
+delivered_evidence = "PIPELINE-KAT over `Signer` (ML-DSA-65): frozen golden pk/sig reproduced bit-for-bit, 3-run seed->pk->sig determinism, verify-accept on the legitimate signature, and verify-REJECT on 128 sampled single-bit flips (64 sig + 64 pk; positive control: a sampled flip must be rejected)"
+is_full_spec_scale = false
+bound = "self-pinning PIPELINE-KAT of OUR pipeline, NOT official NIST ACVP reference vectors; the ACVP corpus is unavailable offline and no network fetch is performed at test time; classified Pillar::Security because the Pillar enum has no Crypto variant"

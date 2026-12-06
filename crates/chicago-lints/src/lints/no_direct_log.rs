@@ -5,10 +5,11 @@
 //! `alert_info!`, `alert_debug!` from `chicago_tdd_tools::prelude::*` instead.
 
 use clippy_utils::diagnostics::span_lint_and_help;
-use rustc_ast::{Item, ItemKind, MacCall};
+use rustc_ast::{Item, MacCall};
 use rustc_lint::{EarlyContext, EarlyLintPass};
 use rustc_session::{declare_lint, impl_lint_pass};
-use rustc_span::Symbol;
+
+use super::cfg_test::is_cfg_test_mod;
 
 declare_lint! {
     /// Detects direct `log::error!`, `log::warn!`, `log::info!`, `log::debug!`, or
@@ -19,6 +20,13 @@ declare_lint! {
     /// CTT wraps the `log` crate with structured `alert_*!` macros that add
     /// severity semantics, span context, and consistent formatting. Direct `log::`
     /// calls bypass this layer.
+    ///
+    /// ### Known limit
+    ///
+    /// This is an early (AST) pass: it matches the written macro path, so only
+    /// the qualified form `log::warn!(..)` is detected. An imported macro
+    /// (`use log::warn; warn!(..)`) or a renamed path (`use log as l; l::warn!`)
+    /// is not resolved at this stage and is NOT flagged.
     ///
     /// ### Example (bad)
     ///
@@ -39,8 +47,8 @@ declare_lint! {
 
 const LOG_MACROS: &[(&str, &str)] = &[
     ("error", "`alert_critical!`"),
-    ("warn",  "`alert_warning!`"),
-    ("info",  "`alert_info!`"),
+    ("warn", "`alert_warning!`"),
+    ("info", "`alert_info!`"),
     ("debug", "`alert_debug!`"),
     ("trace", "`alert_debug!`"),
 ];
@@ -51,18 +59,6 @@ pub struct NoDirectLog {
 }
 
 impl_lint_pass!(NoDirectLog => [NO_DIRECT_LOG]);
-
-fn is_cfg_test_mod(item: &Item) -> bool {
-    if !matches!(item.kind, ItemKind::Mod(..)) {
-        return false;
-    }
-    item.attrs.iter().any(|attr| {
-        attr.has_name(Symbol::intern("cfg"))
-            && attr
-                .meta_item_list()
-                .is_some_and(|list| list.iter().any(|mi| mi.has_name(Symbol::intern("test"))))
-    })
-}
 
 impl EarlyLintPass for NoDirectLog {
     fn check_item(&mut self, _cx: &EarlyContext<'_>, item: &Item) {
@@ -91,8 +87,7 @@ impl EarlyLintPass for NoDirectLog {
             return;
         }
         let leaf = segments[1].ident.name.as_str().to_owned();
-        if let Some(&(_, suggestion)) = LOG_MACROS.iter().find(|(name, _)| *name == leaf.as_str())
-        {
+        if let Some(&(_, suggestion)) = LOG_MACROS.iter().find(|(name, _)| *name == leaf.as_str()) {
             span_lint_and_help(
                 cx,
                 NO_DIRECT_LOG,

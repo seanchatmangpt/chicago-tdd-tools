@@ -1,0 +1,28 @@
+receipt_id = "cr-N20-5de585545c612ed9"
+court_id = "N20"
+pillar = "Dossier"
+name = "N20 dossier_aggregate"
+subject_sha = "emit-dossier-v261130"
+verdict = "Fail"
+digest = "5de585545c612ed9fb1d3dfea6d9317b14d664416cf7b30d7973419ce43da2ee"
+timestamp_ms = 0
+
+[[metrics]]
+name = "receipts"
+kind = "u64"
+value_u64 = 19
+
+[[metrics]]
+name = "root"
+kind = "str"
+value_str = "a885440d4fca799950cbc3c0baa775a5134b1ee976817ab2e9e0b9ac57c43dee"
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "aggregate 20 court receipts into one sealed dossier root"
+delivered_evidence = "aggregate 20 court receipts into one sealed dossier root"
+is_full_spec_scale = false
+bound = "crate::ledger::dossier not yet landed; root computed from P13 primitives locally"

@@ -24,6 +24,61 @@ fn take_stdio(
     Ok((stdin, stdout))
 }
 
+/// Default deadline for a scenario's single reply read.
+const REPLY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Typed failures of the raw-stdio scenarios.
+#[derive(Debug)]
+pub enum ScenarioError {
+    /// The server closed stdout (EOF) without sending a reply line.
+    ConnectionClosed,
+    /// No reply line arrived within the deadline.
+    Timeout(std::time::Duration),
+}
+
+impl std::fmt::Display for ScenarioError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ConnectionClosed => {
+                write!(f, "connection closed: server closed stdout without replying")
+            }
+            Self::Timeout(d) => write!(f, "timeout after {d:?} waiting for server reply"),
+        }
+    }
+}
+
+impl std::error::Error for ScenarioError {}
+
+/// Write `payload` to the child, read one reply line under a deadline, and
+/// always kill the child before returning (success or failure).
+async fn exchange(mut cmd: Command, payload: &[u8]) -> anyhow::Result<Value> {
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+
+    let mut child = cmd.spawn()?;
+    let outcome = exchange_inner(&mut child, payload).await;
+    let _ = child.kill().await;
+    outcome
+}
+
+async fn exchange_inner(child: &mut Child, payload: &[u8]) -> anyhow::Result<Value> {
+    let (mut stdin, stdout) = take_stdio(child)?;
+    stdin.write_all(payload).await?;
+    stdin.flush().await?;
+
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let n = timeout(REPLY_DEADLINE, reader.read_line(&mut line))
+        .await
+        .map_err(|_| ScenarioError::Timeout(REPLY_DEADLINE))??;
+    if n == 0 || line.trim().is_empty() {
+        return Err(ScenarioError::ConnectionClosed.into());
+    }
+    Ok(serde_json::from_str(line.trim())?)
+}
+
 /// JSON-RPC error codes covered by this module.
 pub mod codes {
     /// Parse error — malformed JSON.
@@ -43,23 +98,8 @@ pub mod codes {
 /// # Errors
 ///
 /// Returns an `anyhow::Error` if spawning or I/O fails.
-pub async fn send_malformed_json(mut cmd: Command) -> anyhow::Result<Value> {
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-
-    let mut child = cmd.spawn()?;
-    let (mut stdin, stdout) = take_stdio(&mut child)?;
-
-    stdin.write_all(b"not valid json\n").await?;
-    stdin.flush().await?;
-
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    reader.read_line(&mut line).await?;
-
-    let _ = child.kill().await;
-    Ok(serde_json::from_str(line.trim())?)
+pub async fn send_malformed_json(cmd: Command) -> anyhow::Result<Value> {
+    exchange(cmd, b"not valid json\n").await
 }
 
 /// Send a valid JSON object that is missing the `jsonrpc` field.
@@ -69,24 +109,9 @@ pub async fn send_malformed_json(mut cmd: Command) -> anyhow::Result<Value> {
 /// # Errors
 ///
 /// Returns an error if spawning or I/O fails.
-pub async fn send_invalid_request(mut cmd: Command) -> anyhow::Result<Value> {
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-
-    let mut child = cmd.spawn()?;
-    let (mut stdin, stdout) = take_stdio(&mut child)?;
-
+pub async fn send_invalid_request(cmd: Command) -> anyhow::Result<Value> {
     let bad_req = json!({"id": 1, "method": "tools/list"});
-    stdin.write_all(format!("{bad_req}\n").as_bytes()).await?;
-    stdin.flush().await?;
-
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    reader.read_line(&mut line).await?;
-
-    let _ = child.kill().await;
-    Ok(serde_json::from_str(line.trim())?)
+    exchange(cmd, format!("{bad_req}\n").as_bytes()).await
 }
 
 /// Call an unknown method and return the raw response.
@@ -100,7 +125,7 @@ pub async fn call_unknown_method(
     harness: &crate::harness::server::McpServerHarness,
 ) -> anyhow::Result<Value> {
     // tools_list succeeds; we probe a non-existent tool instead.
-    let result = harness.call_tool("__nonexistent_tool__", serde_json::Value::Null).await;
+    let result = harness.call_tool("__nonexistent_tool__", json!({})).await;
 
     match result {
         Ok(r) => Ok(serde_json::to_value(r)?),
@@ -160,8 +185,15 @@ pub async fn call_before_initialize(mut cmd: Command) -> anyhow::Result<Option<V
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
 
+    cmd.kill_on_drop(true);
     let mut child = cmd.spawn()?;
-    let (mut stdin, stdout) = take_stdio(&mut child)?;
+    let outcome = call_before_initialize_inner(&mut child).await;
+    let _ = child.kill().await;
+    outcome
+}
+
+async fn call_before_initialize_inner(child: &mut Child) -> anyhow::Result<Option<Value>> {
+    let (mut stdin, stdout) = take_stdio(child)?;
 
     // Send tools/call without any initialize first
     let call_req = json!({
@@ -177,18 +209,13 @@ pub async fn call_before_initialize(mut cmd: Command) -> anyhow::Result<Option<V
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
 
-    // Use a short timeout — server may close the pipe immediately
+    // Short deadline — server may close the pipe immediately (EOF or silence = refusal).
     match timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await {
-        Ok(Ok(0)) | Err(_) => {
-            // Server closed pipe (0 bytes) or timed out — connection refused
-            let _ = child.kill().await;
-            return Ok(None);
-        }
+        Ok(Ok(0)) | Err(_) => return Ok(None),
         Ok(Ok(_)) => {}
         Ok(Err(e)) => return Err(e.into()),
     }
 
-    let _ = child.kill().await;
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return Ok(None);

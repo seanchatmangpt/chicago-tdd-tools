@@ -93,17 +93,22 @@ impl McpPipe {
     ///
     /// # Errors
     ///
-    /// Returns [`McpTestError::Timeout`] or [`McpTestError::Rmcp`] on failure.
+    /// Returns [`McpTestError::SchemaViolation`] if `args` is not a JSON object
+    /// (pass `json!({})` for no arguments), or [`McpTestError::Timeout`] /
+    /// [`McpTestError::Rmcp`] on failure.
     pub async fn call_tool(
         &self,
         name: &str,
         args: serde_json::Value,
     ) -> Result<CallToolResult, McpTestError> {
         use rmcp::model::CallToolRequestParams;
-        let mut params = CallToolRequestParams::new(name.to_string());
-        if let Some(obj) = args.as_object() {
-            params = params.with_arguments(obj.clone().into_iter().collect());
-        }
+        let serde_json::Value::Object(obj) = args else {
+            return Err(McpTestError::SchemaViolation(format!(
+                "tool arguments must be a JSON object, got: {args}"
+            )));
+        };
+        let params =
+            CallToolRequestParams::new(name.to_string()).with_arguments(obj.into_iter().collect());
         let result = tokio::time::timeout(self.timeout, self.client.call_tool(params))
             .await
             .map_err(|_| McpTestError::Timeout(self.timeout))?

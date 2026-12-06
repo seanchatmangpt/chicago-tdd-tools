@@ -1,0 +1,43 @@
+receipt_id = "cr-N09-57779c93b0c327eb"
+court_id = "N09"
+pillar = "Resilience"
+name = "N09 seu_single_bit"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "57779c93b0c327ebcb7e0f4618e74345a836caa14a7a5be5e26856fb641fde60"
+timestamp_ms = 0
+
+[[metrics]]
+name = "flips"
+kind = "u64"
+value_u64 = 10000
+
+[[metrics]]
+name = "refused"
+kind = "u64"
+value_u64 = 2560
+
+[[metrics]]
+name = "lawful_dead"
+kind = "u64"
+value_u64 = 7440
+
+[[metrics]]
+name = "sdc"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "sdc_rate"
+kind = "f64"
+value_f64 = 0.0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "SEU single-bit-fault census over the dual-word advance law: 0% SDC and fail-closed (or structurally-0 HALT) on every injected flip"
+delivered_evidence = "fast tier: 10,000 LCG-sampled single-bit flips (donor seed, prefix-stream tiering), independent `lawful_image` oracle, classified REFUSED / LAWFUL-DEAD / SDC, with a leaky-mutant positive control"
+is_full_spec_scale = false
+bound = 'the 1,000,000-flip donor-scale full tier runs behind `#[ignore = "nato-tier3"]`; HALT is structurally 0 (total fn), not separately measured'

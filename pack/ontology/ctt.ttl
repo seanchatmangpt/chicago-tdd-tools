@@ -1,0 +1,103 @@
+@prefix ctt:  <https://chicago-tdd-tools.dev/ontology#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://chicago-tdd-tools.dev/ontology> a owl:Ontology ;
+    rdfs:label "Chicago TDD Tools pack ontology" ;
+    rdfs:comment "Classes and properties consumed by pack/queries/acceptance_criteria.rq and pack/queries/scaffold_stubs.rq." .
+
+# Classes
+
+ctt:AcceptanceCriterion a owl:Class, rdfs:Class ;
+    rdfs:label "Acceptance criterion" ;
+    rdfs:comment "A Given-When-Then acceptance criterion attached to a ticket, rendered as a chicago_test and GWT markdown." .
+
+ctt:ScaffoldStub a owl:Class, rdfs:Class ;
+    rdfs:label "Scaffold stub" ;
+    rdfs:comment "A function needing implementation, rendered as a scaffold!() invocation unless its status is ADMITTED." .
+
+# Properties shared by both classes
+
+ctt:ticketId a owl:DatatypeProperty ;
+    rdfs:label "ticket id" ;
+    rdfs:comment "Identifier of the ticket the resource belongs to." ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( ctt:AcceptanceCriterion ctt:ScaffoldStub ) ] ;
+    rdfs:range xsd:string .
+
+ctt:ticketPath a owl:DatatypeProperty ;
+    rdfs:label "ticket path" ;
+    rdfs:comment "Repository-relative path of the ticket document." ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( ctt:AcceptanceCriterion ctt:ScaffoldStub ) ] ;
+    rdfs:range xsd:string .
+
+# AcceptanceCriterion properties
+
+ctt:targetFn a owl:DatatypeProperty ;
+    rdfs:label "target function" ;
+    rdfs:comment "Name of the function under test." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+ctt:targetModule a owl:DatatypeProperty ;
+    rdfs:label "target module" ;
+    rdfs:comment "Rust module path containing the function under test." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+ctt:scenarioSlug a owl:DatatypeProperty ;
+    rdfs:label "scenario slug" ;
+    rdfs:comment "snake_case identifier used as the generated test function name." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+ctt:given a owl:DatatypeProperty ;
+    rdfs:label "given" ;
+    rdfs:comment "Precondition clause of the scenario." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+ctt:when a owl:DatatypeProperty ;
+    rdfs:label "when" ;
+    rdfs:comment "Action clause of the scenario." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+ctt:then a owl:DatatypeProperty ;
+    rdfs:label "then" ;
+    rdfs:comment "Expected outcome clause of the scenario." ;
+    rdfs:domain ctt:AcceptanceCriterion ;
+    rdfs:range xsd:string .
+
+# ScaffoldStub properties
+
+ctt:fnName a owl:DatatypeProperty ;
+    rdfs:label "function name" ;
+    rdfs:comment "Name of the function to scaffold." ;
+    rdfs:domain ctt:ScaffoldStub ;
+    rdfs:range xsd:string .
+
+ctt:fnSignature a owl:DatatypeProperty ;
+    rdfs:label "function signature" ;
+    rdfs:comment "Rust signature (without leading pub) of the function to scaffold." ;
+    rdfs:domain ctt:ScaffoldStub ;
+    rdfs:range xsd:string .
+
+ctt:testPath a owl:DatatypeProperty ;
+    rdfs:label "test path" ;
+    rdfs:comment "Path of the acceptance test that gates the stub." ;
+    rdfs:domain ctt:ScaffoldStub ;
+    rdfs:range xsd:string .
+
+ctt:modulePath a owl:DatatypeProperty ;
+    rdfs:label "module path" ;
+    rdfs:comment "Rust module path where the stub lives." ;
+    rdfs:domain ctt:ScaffoldStub ;
+    rdfs:range xsd:string .
+
+ctt:status a owl:DatatypeProperty ;
+    rdfs:label "status" ;
+    rdfs:comment "Lifecycle status of the stub; the value ADMITTED excludes it from scaffold generation." ;
+    rdfs:domain ctt:ScaffoldStub ;
+    rdfs:range xsd:string .

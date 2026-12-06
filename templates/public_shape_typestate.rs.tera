@@ -1,0 +1,140 @@
+---
+to: src/rig_compiler/public_shapes.rs
+force: true
+sparql:
+  public_shapes: |
+    PREFIX sh:   <http://www.w3.org/ns/shacl#>
+    PREFIX qudt: <http://qudt.org/schema/qudt/>
+    SELECT ?shape ?slug ?path ?field ?order ?minCount ?maxCount ?datatype ?minInclusive ?maxInclusive ?unit
+    WHERE {
+      ?shape a sh:NodeShape ; sh:property ?p .
+      ?p sh:path ?path .
+      OPTIONAL { ?shape sh:targetClass ?target }
+      OPTIONAL { ?p sh:order ?o }
+      OPTIONAL { ?p sh:minCount ?mc }
+      OPTIONAL { ?p sh:maxCount ?xc }
+      OPTIONAL { ?p sh:datatype ?dt }
+      OPTIONAL { ?p sh:minInclusive ?mi }
+      OPTIONAL { ?p sh:maxInclusive ?xi }
+      OPTIONAL { ?p qudt:unit ?u }
+      BIND(COALESCE(?o, 0) AS ?order)
+      BIND(COALESCE(?mc, 0) AS ?minCount)
+      BIND(COALESCE(?xc, "") AS ?maxCount)
+      BIND(COALESCE(STR(?dt), "") AS ?datatype)
+      BIND(COALESCE(STR(?mi), "") AS ?minInclusive)
+      BIND(COALESCE(STR(?xi), "") AS ?maxInclusive)
+      BIND(COALESCE(STR(?u), "") AS ?unit)
+      BIND(LCASE(REPLACE(REPLACE(STR(COALESCE(?target, ?shape)), "^.*[#/]", ""), "[^A-Za-z0-9]", "_")) AS ?slug)
+      BIND(REPLACE(REPLACE(STR(?path), "^.*[#/]", ""), "[^A-Za-z0-9]", "_") AS ?field)
+    }
+    ORDER BY ?shape ?order
+---
+//! Public-shape typestates projected from ontology/public/*.ttl (sh:NodeShape).
+//! Projection of the ontology; do not hand-edit. no_std: core only.
+//! Numeric bounds: f64 fields require `is_finite()` plus inclusive min/max.
+
+{% set by_shape = public_shapes | group_by(attribute="slug") %}
+{% for slug, rows in by_shape %}
+pub mod {{ slug }} {
+    /// Typed refusal for `{{ slug }}::try_new`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Error {
+{%- for row in rows %}
+        /// Field `{{ row.field }}` violated its shape constraint.
+        {{ row.field | upper_first }}Invalid,
+{%- endfor %}
+    }
+
+    /// Validated instance of shape `{{ slug }}`.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct Shape {
+{%- for row in rows %}
+{%- if row.datatype is containing("double") or row.datatype is containing("decimal") or row.datatype is containing("float") %}
+        {{ row.field }}: f64,
+{%- elif row.datatype is containing("integer") or row.datatype is containing("long") or row.datatype is containing("int") %}
+        {{ row.field }}: i64,
+{%- elif row.datatype is containing("boolean") %}
+        {{ row.field }}: bool,
+{%- else %}
+        {{ row.field }}: &'static str,
+{%- endif %}
+{%- endfor %}
+    }
+
+    impl Shape {
+        /// Construct, enforcing sh:minCount (non-empty) and inclusive bounds.
+        ///
+        /// # Errors
+        /// Returns the first violated field as an [`Error`].
+        #[allow(clippy::too_many_arguments)]
+        pub fn try_new(
+{%- for row in rows %}
+{%- if row.datatype is containing("double") or row.datatype is containing("decimal") or row.datatype is containing("float") %}
+            {{ row.field }}: f64,
+{%- elif row.datatype is containing("integer") or row.datatype is containing("long") or row.datatype is containing("int") %}
+            {{ row.field }}: i64,
+{%- elif row.datatype is containing("boolean") %}
+            {{ row.field }}: bool,
+{%- else %}
+            {{ row.field }}: &'static str,
+{%- endif %}
+{%- endfor %}
+        ) -> Result<Self, Error> {
+{%- for row in rows %}
+{%- if row.datatype is containing("double") or row.datatype is containing("decimal") or row.datatype is containing("float") %}
+            if !{{ row.field }}.is_finite() {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- if row.minInclusive != "" %}
+            if {{ row.field }} < {{ row.minInclusive }}_f64 {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- endif %}
+{%- if row.maxInclusive != "" %}
+            if {{ row.field }} > {{ row.maxInclusive }}_f64 {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- endif %}
+{%- elif row.datatype is containing("integer") or row.datatype is containing("long") or row.datatype is containing("int") %}
+{%- if row.minInclusive != "" %}
+            if {{ row.field }} < {{ row.minInclusive }}_i64 {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- endif %}
+{%- if row.maxInclusive != "" %}
+            if {{ row.field }} > {{ row.maxInclusive }}_i64 {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- endif %}
+{%- elif row.datatype is containing("boolean") %}
+{%- else %}
+{%- if row.minCount > 0 %}
+            if {{ row.field }}.is_empty() {
+                return Err(Error::{{ row.field | upper_first }}Invalid);
+            }
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+            Ok(Self {
+{%- for row in rows %}
+                {{ row.field }},
+{%- endfor %}
+            })
+        }
+{%- for row in rows %}
+
+        /// Accessor for `{{ row.field }}`{% if row.unit != "" %} (unit `{{ row.unit }}`){% endif %}.
+        #[must_use]
+{%- if row.datatype is containing("double") or row.datatype is containing("decimal") or row.datatype is containing("float") %}
+        pub const fn {{ row.field }}(&self) -> f64 { self.{{ row.field }} }
+{%- elif row.datatype is containing("integer") or row.datatype is containing("long") or row.datatype is containing("int") %}
+        pub const fn {{ row.field }}(&self) -> i64 { self.{{ row.field }} }
+{%- elif row.datatype is containing("boolean") %}
+        pub const fn {{ row.field }}(&self) -> bool { self.{{ row.field }} }
+{%- else %}
+        pub const fn {{ row.field }}(&self) -> &'static str { self.{{ row.field }} }
+{%- endif %}
+{%- endfor %}
+    }
+}
+{% endfor %}

@@ -1,0 +1,58 @@
+receipt_id = "cr-N10-6f63f95beee96a5c"
+court_id = "N10"
+pillar = "Resilience"
+name = "N10 seu_double_bit"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "6f63f95beee96a5c699eb9a10b69449dd5865176a7f460c3f50f9cb1a32c3b01"
+timestamp_ms = 0
+
+[[metrics]]
+name = "faults"
+kind = "u64"
+value_u64 = 10000
+
+[[metrics]]
+name = "adjacent_pairs"
+kind = "u64"
+value_u64 = 1680
+
+[[metrics]]
+name = "bypass_combos"
+kind = "u64"
+value_u64 = 400
+
+[[metrics]]
+name = "randomized_pairs"
+kind = "u64"
+value_u64 = 7920
+
+[[metrics]]
+name = "refused"
+kind = "u64"
+value_u64 = 4351
+
+[[metrics]]
+name = "lawful_dead"
+kind = "u64"
+value_u64 = 5649
+
+[[metrics]]
+name = "sdc"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "sdc_rate"
+kind = "f64"
+value_f64 = 0.0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "SEU double-bit-fault census over the dual-word advance law: 0% SDC, zero bypass-class SDC, and fail-closed (or structurally-0 HALT) on every injected fault"
+delivered_evidence = "fast tier: all 112 adjacent pairs x 15 reps, all 16 bypass combos x 25 reps, and 7,920 randomized non-adjacent pairs (donor seed, prefix-stream tiering), independent `lawful_image` oracle, with a maskless-mutant positive control"
+is_full_spec_scale = false
+bound = 'the donor-scale 500,000-fault full tier runs behind `#[ignore = "nato-tier3"]`; HALT is structurally 0 (total fn), not separately measured'

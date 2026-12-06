@@ -1,0 +1,94 @@
+# public_manifest_toml.rq -- manifest-level facts projected into canonical TOML.
+# Sources: ontology/public/{25-manifest-admission,20-birds}.ttl (30-graphlaw.ttl carries
+# placeholder-only bounds and no manifest facts, so it contributes no rows).
+# Six named SELECT queries, mirrored inline under `sparql:` in
+# templates/public_manifest.toml.tera (Rule A); keep both in sync. One query per block below.
+# Every numeric column is STR()'d so the template emits the lexical form (no locale).
+
+# ---- manifest_plan -------------------------------------------------------------------------
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+PREFIX p-plan:  <http://purl.org/net/p-plan#>
+SELECT ?plan_id ?schema_version
+WHERE {
+  ?plan a oslc_qm:TestPlan , p-plan:Plan ;
+        dcterms:identifier ?plan_id ;
+        dcterms:conformsTo ?schema_version .
+}
+ORDER BY ?plan_id
+
+# ---- manifest_stages (order = count of transitive p-plan:isPrecededBy ancestors) -----------
+PREFIX p-plan:  <http://purl.org/net/p-plan#>
+PREFIX rdfs:    <http://www.w3.org/2000/01/rdf-schema#>
+SELECT (STR(?step) AS ?iri) ?label (STR(?pred) AS ?preceded_by) (COUNT(?anc) AS ?order)
+WHERE {
+  ?step a p-plan:Step ; rdfs:label ?label .
+  OPTIONAL { ?step p-plan:isPrecededBy ?pred }
+  OPTIONAL { ?step p-plan:isPrecededBy+ ?anc }
+}
+GROUP BY ?step ?label ?pred
+ORDER BY ?order ?label
+
+# ---- manifest_budgets (tick = frame period, wcet, stack) -----------------------------------
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+SELECT ?id (STR(?v) AS ?value)
+WHERE {
+  ?plan a oslc_qm:TestPlan ; dcterms:requires ?b .
+  ?b dcterms:identifier ?id ; rdf:value ?v .
+}
+ORDER BY ?id
+
+# ---- manifest_envelopes (manifest bounds + unit joined from the SSN operating range) -------
+PREFIX dcterms:    <http://purl.org/dc/terms/>
+PREFIX rdfs:       <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX sh:         <http://www.w3.org/ns/shacl#>
+PREFIX ssn:        <http://www.w3.org/ns/ssn/>
+PREFIX ssn-system: <http://www.w3.org/ns/ssn/systems/>
+PREFIX qudt:       <http://qudt.org/schema/qudt/>
+PREFIX oslc_rm:    <http://open-services.net/ns/rm#>
+SELECT ?id ?signal (STR(?mn) AS ?min_bound) (STR(?mx) AS ?max_bound) ?action ?unit
+WHERE {
+  ?e a oslc_rm:Requirement ;
+     dcterms:identifier ?id ;
+     dcterms:subject ?signal ;
+     sh:minInclusive ?mn ;
+     sh:maxInclusive ?mx ;
+     dcterms:type ?action .
+  OPTIONAL {
+    ?r a ssn-system:OperatingRange ;
+       ssn:forProperty ?prop ;
+       qudt:lowerBound ?lb .
+    ?prop rdfs:label ?signal .
+    ?lb qudt:unit ?u .
+  }
+  BIND(COALESCE(STRAFTER(STR(?u), "http://qudt.org/vocab/unit/"), "") AS ?unit)
+}
+ORDER BY ?id
+
+# ---- manifest_survival (SurvivalRange ceilings with units) ---------------------------------
+PREFIX rdfs:       <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX ssn:        <http://www.w3.org/ns/ssn/>
+PREFIX ssn-system: <http://www.w3.org/ns/ssn/systems/>
+PREFIX qudt:       <http://qudt.org/schema/qudt/>
+SELECT ?signal (STR(?v) AS ?max_value) (STRAFTER(STR(?u), "http://qudt.org/vocab/unit/") AS ?unit)
+WHERE {
+  ?s a ssn-system:SurvivalRange ;
+     ssn:forProperty ?prop ;
+     qudt:upperBound ?ub .
+  ?prop rdfs:label ?signal .
+  ?ub qudt:numericValue ?v ; qudt:unit ?u .
+}
+ORDER BY ?signal
+
+# ---- manifest_courts (declared courts: dcterms:references of the plan) ---------------------
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX earl:    <http://www.w3.org/ns/earl#>
+PREFIX oslc_qm: <http://open-services.net/ns/qm#>
+SELECT ?id (STR(?court) AS ?iri)
+WHERE {
+  ?plan a oslc_qm:TestPlan ; dcterms:references ?court .
+  ?court a earl:TestCriterion ; dcterms:identifier ?id .
+}
+ORDER BY ?id

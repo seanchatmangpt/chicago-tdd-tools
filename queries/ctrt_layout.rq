@@ -1,0 +1,47 @@
+# ctrt_layout.rq -- standalone copy of the two SELECTs embedded in
+# templates/ctrt_layout.rs.tera frontmatter (`sparql:` keys ctrt_fields, ocel_fields).
+# Source graph: ontology/public/60-wire.ttl. Keep the frontmatter copy in sync.
+#
+# Query 1: ctrt_fields  -- ?order ?offset ?width ?datatype ?name   (22 rows, ORDER BY ?order)
+# Query 2: ocel_fields  -- ?order ?bitoffset ?bitwidth ?datatype ?name (3 rows)
+#
+# Field names carry no rdfs:label / sh:name in the ttl (shapes are blank nodes); ?name is the
+# slug after "PLACEHOLDER-wire-path-" in the sh:path IRI.
+
+# ---- Query 1: ctrt_fields
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+PREFIX sh:   <http://www.w3.org/ns/shacl#>
+SELECT ?order ?offset ?width ?datatype ?name
+WHERE {
+  ?shape sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ctrt-record> ;
+         sh:property ?p .
+  ?p sh:order ?order ;
+     sh:path ?path ;
+     sh:datatype ?dt ;
+     rdfs:comment ?c .
+  BIND(xsd:integer(REPLACE(STR(?c), "^offset=([0-9]+) width=([0-9]+).*$", "$1")) AS ?offset)
+  BIND(xsd:integer(REPLACE(STR(?c), "^offset=([0-9]+) width=([0-9]+).*$", "$2")) AS ?width)
+  BIND(STRAFTER(STR(?dt), "#") AS ?datatype)
+  BIND(STRAFTER(STR(?path), "PLACEHOLDER-wire-path-") AS ?name)
+}
+ORDER BY ?order
+
+# ---- Query 2: ocel_fields
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+PREFIX sh:   <http://www.w3.org/ns/shacl#>
+SELECT ?order ?bitoffset ?bitwidth ?datatype ?name
+WHERE {
+  ?shape sh:targetClass <ni:///blake3;PLACEHOLDER-wire-class-ocel64-word> ;
+         sh:property ?p .
+  ?p sh:order ?order ;
+     sh:path ?path ;
+     sh:datatype ?dt ;
+     rdfs:comment ?c .
+  BIND(xsd:integer(STRBEFORE(STRAFTER(STR(?c), "bit-offset="), " ")) AS ?bitoffset)
+  BIND(xsd:integer(STRBEFORE(STRAFTER(STR(?c), "bit-width="), " ")) AS ?bitwidth)
+  BIND(STRAFTER(STR(?dt), "#") AS ?datatype)
+  BIND(STRAFTER(STR(?path), "PLACEHOLDER-wire-path-") AS ?name)
+}
+ORDER BY ?order

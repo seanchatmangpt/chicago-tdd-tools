@@ -1,0 +1,43 @@
+receipt_id = "cr-N11-6bb6edcad671c7a7"
+court_id = "N11"
+pillar = "Resilience"
+name = "N11 torn_write"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+digest = "6bb6edcad671c7a759f7b7880aa1d7035d0669009ff9473ee983fb28ce4493bf"
+timestamp_ms = 0
+
+[[metrics]]
+name = "model_checks"
+kind = "u64"
+value_u64 = 27648
+
+[[metrics]]
+name = "torn_states_examined"
+kind = "u64"
+value_u64 = 144
+
+[[metrics]]
+name = "torn_words_admitted"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "corrupted_words_admitted"
+kind = "u64"
+value_u64 = 0
+
+[[metrics]]
+name = "hammer_aborts"
+kind = "u64"
+value_u64 = 7
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "torn-write / bus-disconnect: no torn or checksum-valid garbage word is ever admitted, and the slot recovers after every mid-sequence abort"
+delivered_evidence = "fast tier: 3! orderings x every truncated prefix x 3 fields x 64 flip bits over 8 deterministic vectors with an independently derived blake3 seal oracle, plus the 4W x 4R hammer abort/recovery court; naked-read positive control proves the checksum interlock load-bearing"
+is_full_spec_scale = false
+bound = "donor-verbatim full scale (256 vectors / 884,736 checks, 10^6 hammer ops, CasRing typed-refusal leg) behind nato-tier3 ignore"

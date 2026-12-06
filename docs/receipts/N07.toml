@@ -1,0 +1,19 @@
+receipt_id = "cr-N07-94797011cadfd9d2"
+court_id = "N07"
+pillar = "Timing"
+name = "N07 cache_sidechannel"
+subject_sha = "emit-dossier-v261130"
+verdict = "Pass"
+metrics = []
+digest = "94797011cadfd9d2aa6719516417da406b5cc5495c38c65b92e697538d68f28a"
+timestamp_ms = 0
+
+[positive_control.mutant_caught]
+mutant_id = "positive-control"
+detection_channel = "probe"
+
+[scoping]
+spec_mandate = "Prime+Probe-style concurrent eviction vs sequencer; latency invariance assertion"
+delivered_evidence = "cache-INTERFERENCE court: 4 LCG-strided eviction threads streaming 2x-L2 buffers against a 50k-transition chained sequencer; output-stream conservation absolute, tick chain law asserted, latency ratio reported (not gated), liveness bounded by a 120 s deadlock bound"
+is_full_spec_scale = false
+bound = "attacker-controlled cache-set residency timing (true Prime+Probe) out of scope in-repo; full 1M-transition calibration behind nato-tier3 ignore"
