@@ -249,9 +249,7 @@ mod tests {
     #[test]
     fn result_detection_rejects_non_result_paths() {
         assert!(return_is_result(&parse_fn("fn t() -> Result<(), ()> { Ok(()) }").sig.output));
-        assert!(return_is_result(
-            &parse_fn("fn t() -> std::io::Result<()> { Ok(()) }").sig.output
-        ));
+        assert!(return_is_result(&parse_fn("fn t() -> std::io::Result<()> { Ok(()) }").sig.output));
         assert!(!return_is_result(&parse_fn("fn t() -> Option<()> { None }").sig.output));
         assert!(!return_is_result(&parse_fn("fn t() {}").sig.output));
         assert!(!return_has_impl(&parse_fn("fn t() -> u8 { 1 }").sig.output));

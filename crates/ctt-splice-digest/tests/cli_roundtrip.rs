@@ -34,7 +34,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("ctt-splice-cli-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ctt-splice-cli-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
@@ -50,7 +51,10 @@ impl Drop for Scratch {
 }
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ctt-splice-digest")).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_ctt-splice-digest"))
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn digest_of(out: &Output) -> String {
@@ -72,7 +76,11 @@ fn cli_splice_then_verify_roundtrip_and_tamper_refused() {
     assert!(!run(&["--verify", p]).status.success());
 
     let spliced = run(&[p]);
-    assert!(spliced.status.success(), "splice failed: {}", String::from_utf8_lossy(&spliced.stderr));
+    assert!(
+        spliced.status.success(),
+        "splice failed: {}",
+        String::from_utf8_lossy(&spliced.stderr)
+    );
     let digest = digest_of(&spliced);
     assert_ne!(digest, "0".repeat(64));
 

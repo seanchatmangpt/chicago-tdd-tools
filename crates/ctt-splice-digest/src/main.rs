@@ -853,7 +853,7 @@ mod tests {
         let p = path.to_str().unwrap(); // JUSTIFICATION: test code only
         let digest = splice(p, &wasm).unwrap(); // JUSTIFICATION: test code only
         assert_eq!(verify(p, wasm.len()).unwrap(), digest); // JUSTIFICATION: test code only
-        // Re-splice picks the spliced slot (tail == digest), still unique.
+                                                            // Re-splice picks the spliced slot (tail == digest), still unique.
         let again = fs::read(&path).unwrap(); // JUSTIFICATION: test code only
         assert_eq!(splice(p, &again).unwrap(), digest); // JUSTIFICATION: test code only
     }

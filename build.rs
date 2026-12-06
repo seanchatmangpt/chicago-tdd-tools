@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Write a fatal build-script error line to stderr without triggering `clippy::print_stderr`.
+#[allow(unknown_lints)]
+#[allow(unused_result_silenced)]
+// JUSTIFICATION: build-script fatal-error diagnostics; a failed stderr write here is
+// unactionable — both call sites `std::process::exit(1)` immediately after.
 fn write_stderr_line(msg: &str) {
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(msg.as_bytes());

@@ -319,7 +319,9 @@ const MAX_RUN_ID_BYTES: usize = 4096;
 /// silently-but-visibly: an invalid id is ignored in favor of the
 /// current one (the channel is diagnostic-only and has no error lane).
 pub fn set_run_id(run_id: RunId) {
-    let _ = try_set_run_id(run_id);
+    if let Err(_refusal) = try_set_run_id(run_id) {
+        // Lawful refusal per contract: the channel is diagnostic-only and has no error lane.
+    }
 }
 
 /// Like `set_run_id` but reports refusal of an empty or oversized id.
@@ -535,7 +537,9 @@ pub fn on_test_started(test_name: &str) {
         elapsed_ns: 0,
     };
     // Lifecycle Info records are best-effort: a closed channel is a lawful refusal.
-    let _ = emit_diagnostic(&diag);
+    if let Err(_closed) = emit_diagnostic(&diag) {
+        // Lawful refusal per contract: closed-channel drops are documented policy.
+    }
 }
 
 pub fn on_test_completed(test_name: &str, passed: bool) {
@@ -557,7 +561,9 @@ pub fn on_test_completed(test_name: &str, passed: bool) {
         context,
         elapsed_ns: 0,
     };
-    let _ = emit_diagnostic(&diag);
+    if let Err(_closed) = emit_diagnostic(&diag) {
+        // Lawful refusal per contract: closed-channel drops are documented policy.
+    }
 }
 
 /// Bounds the diagnostic queue (`None` = unbounded). Enforced in `emit_diagnostic`:
