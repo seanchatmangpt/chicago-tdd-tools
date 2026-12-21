@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 📋 Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: 🔧 Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -73,12 +73,12 @@ jobs:
           key: pr-assurance
 
       - name: 🔨 Install just
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: just
 
       - name: 🧪 Install cargo-nextest
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-nextest
 
@@ -128,7 +128,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: 📋 Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: 🔧 Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -139,7 +139,7 @@ jobs:
           key: assurance-integration
 
       - name: 🔨 Install just + cargo-nextest
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: just,cargo-nextest
 
@@ -157,7 +157,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 📋 Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: 🔧 Install Rust toolchain (wasm32-unknown-unknown)
         uses: dtolnay/rust-toolchain@stable
@@ -170,7 +170,7 @@ jobs:
           key: merger-guest-build
 
       - name: 🔨 Install just
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: just
 
@@ -190,7 +190,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - name: 📋 Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: 🔧 Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -201,12 +201,12 @@ jobs:
           key: nightly-full-assurance
 
       - name: 🔨 Install just
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: just
 
       - name: 🧪 Install cargo-nextest
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-nextest
 
@@ -223,7 +223,7 @@ jobs:
         # affidavit repo at a pinned SHA into the workspace and point
         # AFFIDAVIT_DIR at it. Checkout failure must fail the job loudly.
         continue-on-error: false
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           repository: seanchatmangpt/affidavit
           ref: b5112f321816837ee0c2594a00768a7f7d994d51  # pinned 2026-10-12 (origin/main tip at pin time). KNOWN BLOCKER: origin/main
@@ -259,7 +259,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 📋 Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: 🔧 Install Rust toolchain (wasm32-unknown-unknown)
         uses: dtolnay/rust-toolchain@stable
@@ -272,7 +272,7 @@ jobs:
           key: guest-build
 
       - name: 🔨 Install just
-        uses: taiki-e/install-action@v2.85.6
+        uses: taiki-e/install-action@v2.91.3
         with:
           tool: just
 
