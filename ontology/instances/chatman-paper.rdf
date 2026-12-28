@@ -3,9 +3,9 @@
   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
   xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
   xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
-  xmlns:ce="http://chatman-equation.org/core/"
-  xmlns:ap="http://chatman-equation.org/paper/"
-  xmlns:doc="http://chatman-equation.org/documentation/">
+  xmlns:ce="https://w3id.org/chatman-equation/core/"
+  xmlns:ap="https://w3id.org/chatman-equation/paper/"
+  xmlns:doc="https://w3id.org/chatman-equation/documentation/">
 
   <!--
     Chatman Equation Paper as RDF Instance

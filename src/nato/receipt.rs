@@ -185,10 +185,16 @@ impl CourtReceipt {
     }
 }
 
-/// Whether `s` is exactly 64 hex chars (either case), i.e. a SHA-256 hex
-/// digest as minted by [`canonical_digest`].
+/// Whether `s` is a non-zero lowercase `sha512:` 128-hex digest (ABI v2) or
+/// legacy non-zero lowercase 64-hex SHA-256 digest.
 fn is_valid_digest(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+    let is_lower_hex = |h: &str| h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let is_non_zero = |h: &str| h.bytes().any(|b| b != b'0');
+    if let Some(hex) = s.strip_prefix("sha512:") {
+        hex.len() == 128 && is_lower_hex(hex) && is_non_zero(hex)
+    } else {
+        s.len() == 64 && is_lower_hex(s) && is_non_zero(s)
+    }
 }
 
 /// Typed failure of [`CourtReceipt::from_json`].

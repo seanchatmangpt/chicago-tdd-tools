@@ -295,16 +295,27 @@ pub fn dossier_json(
     }))
 }
 
-/// Parse a 64-char hex Merkle root.
+/// Parse a non-zero lowercase 64-char hex Merkle root.
 ///
 /// # Errors
-/// [`DossierWireError::RootHex`] on bad hex or [`DossierWireError::RootLength`]
-/// on the wrong length.
+/// [`DossierWireError::RootHex`] on bad/uppercase/all-zero hex or
+/// [`DossierWireError::RootLength`] on the wrong length.
 pub fn parse_root(s: &str) -> Result<[u8; 32], DossierWireError> {
-    let bytes = hex::decode(s.trim())?;
+    let trimmed = s.trim();
+    if trimmed.len() != 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(DossierWireError::RootLength { got: trimmed.len() / 2 });
+    }
+    let bytes = hex::decode(trimmed)?;
     let out: [u8; 32] = bytes
         .try_into()
         .map_err(|b: Vec<u8>| DossierWireError::RootLength { got: b.len() })?;
+    if out.iter().all(|&b| b == 0) {
+        return Err(DossierWireError::RootLength { got: 0 });
+    }
     Ok(out)
 }
 
@@ -649,9 +660,9 @@ mod tests {
     }
 
     #[test]
-    fn validate_dossier_chain_accepts_untampered_chain() {
+    fn dossier_chain_accepts_untampered_chain() {
         let chain = wire_chain();
-        validate_dossier_chain(&chain).expect("untampered chain must validate");
+        assert!(validate_dossier_chain(&chain).is_ok(), "untampered chain must validate");
     }
 
     #[test]

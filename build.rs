@@ -63,7 +63,13 @@ fn main() {
         return;
     }
 
-    let profile = env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
+    let profile = match env::var("PROFILE") {
+        Ok(val) => val,
+        Err(env::VarError::NotPresent) => "debug".to_string(),
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("PROFILE environment variable contains invalid Unicode");
+        }
+    };
 
     // Determine output path based on profile
     // Use CARGO_MANIFEST_DIR to get project root, then build target/<profile>/weaver
@@ -260,13 +266,12 @@ const CHECKSUM_ERR_PREFIX: &str = "checksum mismatch";
 const REQUIREMENT_ERR_PREFIX: &str = "missing build requirement";
 
 /// Verify `archive` against `expected` SHA256 via `sha256sum`/`shasum`.
-/// Empty `expected` = loud warning, no verification.
+/// Empty `expected` fails closed so unverified remote archives are never admitted.
 fn verify_sha256(archive: &Path, key: &str, expected: &str) -> Result<(), String> {
     if expected.is_empty() {
-        println!(
-            "cargo:warning={key} is empty in {VERSIONS_FILE}: weaver archive checksum NOT verified"
-        );
-        return Ok(());
+        return Err(format!(
+            "{key} is empty in {VERSIONS_FILE}: refusing unverified weaver archive"
+        ));
     }
     let try_tool = |prog: &str, args: &[&str]| {
         Command::new(prog)
